@@ -1,0 +1,46 @@
+[package]
+name = "nametwin"
+version = "1.0.0"
+description = "NameTwin - read-only duplicate and batch name finder"
+authors = ["NameTwin"]
+edition = "2021"
+rust-version = "1.77"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "nametwin_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+walkdir = "2"
+unicode-normalization = "0.1"
+strsim = "0.11"
+csv = "1"
+time = { version = "0.3", features = ["formatting", "parsing", "local-offset", "macros"] }
+
+
+# Release build settings. Debug is deliberately left at its defaults so that
+# `cargo run` stays fast to build and keeps a usable backtrace.
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+# `panic = "abort"` is intentionally NOT set. It is Tauri template boilerplate,
+# and it has two costs that are not worth the slightly smaller binary:
+#   * a panic aborts the whole process instead of unwinding, so destructors
+#     and cleanup never run, and
+#   * it makes `cargo test --release` impossible, because the libtest harness
+#     needs to catch unwinding panics.

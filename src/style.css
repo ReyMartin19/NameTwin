@@ -1,0 +1,248 @@
+:root {
+  /* Spacing scale (single source of truth for all gaps/padding). */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+
+  /* Consistent control metrics across every button, input and select. */
+  --control-h: 30px;
+  --control-h-sm: 24px;
+  --radius: 6px;
+  --radius-lg: 8px;
+  --radius-pill: 999px;
+
+  --surface: #ffffff;
+  --surface-hover: #f6f7f9;
+  --chip-bg: #f0f2f5;
+  --input-bg: #ffffff;
+  --border: #d8dce2;
+  --border-subtle: #e8ebef;
+  --text: #16191d;
+  --text-muted: #656d78;
+  --accent: #2f6feb;
+  --accent-excel: #217346;
+  --accent-word: #2b579a;
+  --badge-newest-bg: #e2f0e6;
+  --badge-newest-fg: #1c6b3c;
+  --badge-same-bg: #e8eaee;
+  --badge-same-fg: #525b66;
+  --badge-low-bg: #fdf1dc;
+  --badge-low-fg: #8a5a08;
+  --badge-newer-bg: #dcecff;
+  --badge-newer-fg: #1a4d8f;
+  --badge-possible-bg: #ede7fd;
+  --badge-possible-fg: #4c33a3;
+  --source-main-bg: #eceff3;
+  --source-main-fg: #414a56;
+  --source-batch-bg: #dcecff;
+  --source-batch-fg: #1a4d8f;
+  /* Left edge of a row, by side. Distinct in both themes. */
+  --edge-main: #98a1ae;
+  --edge-batch: #2f6feb;
+  /* Faint wash behind the newest row in a group. */
+  --row-newest-bg: #f4f8ff;
+  --panel-bg: #ffffff;
+  --toolbar-shadow: rgb(0 0 0 / 0.06);
+  --footer-fg: #656d78;
+  --danger: #c0392b;
+  --focus: #2f6feb;
+}
+
+:root[data-theme='dark'] {
+  --surface: #1b1e23;
+  --surface-hover: #23272e;
+  --chip-bg: #2a2f37;
+  --input-bg: #16191d;
+  --border: #363c45;
+  --border-subtle: #2b3038;
+  --text: #e8eaed;
+  --text-muted: #9aa3ae;
+  --accent: #5b8dff;
+  --accent-excel: #3fa06a;
+  --accent-word: #4a7fd0;
+  --badge-newest-bg: #1e3327;
+  --badge-newest-fg: #7fd4a2;
+  --badge-same-bg: #2a2f37;
+  --badge-same-fg: #b6bec9;
+  --badge-low-bg: #3a2f18;
+  --badge-low-fg: #e0b062;
+  --badge-newer-bg: #16304d;
+  --badge-newer-fg: #93c2ff;
+  --badge-possible-bg: #2a2447;
+  --badge-possible-fg: #b7a4f5;
+  --source-main-bg: #2a2f37;
+  --source-main-fg: #b6bec9;
+  --source-batch-bg: #16304d;
+  --source-batch-fg: #93c2ff;
+  --edge-main: #6b7480;
+  --edge-batch: #5b8dff;
+  --row-newest-bg: #1a2230;
+  --panel-bg: #21252b;
+  --toolbar-shadow: rgb(0 0 0 / 0.4);
+  --footer-fg: #9aa3ae;
+  --danger: #e06c5e;
+  --focus: #5b8dff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background: var(--surface);
+  color: var(--text);
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+#app {
+  min-height: 100vh;
+}
+
+/* Buttons */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-h);
+  padding: 0 var(--sp-3);
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.btn.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.btn.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.btn.small {
+  height: var(--control-h-sm);
+  padding: 0 var(--sp-2);
+  font-size: 12px;
+}
+
+/* Square icon-only button, same height as .btn so rows stay aligned. */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-h);
+  height: var(--control-h);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.icon-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.icon-btn.done {
+  color: var(--badge-newest-fg);
+  border-color: var(--badge-newest-fg);
+}
+
+/* Form controls: every one shares the control height and radius. */
+
+input[type='text'],
+input[type='search'],
+select {
+  height: var(--control-h);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--input-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.theme-picker select {
+  cursor: pointer;
+}
+
+/* Focus visibility for keyboard users */
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Screen-reader-only text */
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar-fill {
+    animation: none;
+    width: 100%;
+  }
+
+  .chevron {
+    transition: none;
+  }
+}
