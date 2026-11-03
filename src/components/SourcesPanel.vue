@@ -262,34 +262,29 @@ const fuzzyHint = computed(() =>
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 12px;
+  gap: 8px;
   flex: none;
   min-width: 0;
-  margin: 14px 20px 0;
-  padding: 16px 18px;
+  margin: 8px 20px 0;
+  padding: 10px 16px;
   background: var(--panel-bg);
   border: 1px solid var(--panel-border);
   border-radius: 14px;
 }
 
-/* Matches the mockup's overall top-area height at desktop widths. The content
-   is shorter than this naturally, so the matching strip is anchored to the
-   bottom of the left column at those widths. */
+/* Keep the batch panel compact instead of stretching the source rows to a tall
+   empty container. Duplicate mode already overrides this to a tighter layout. */
 @media (min-width: 1024px) {
   .sources {
-    min-height: 186px;
+   min-height: 0;
   }
 
   .sources-left {
-    justify-content: space-between;
+   justify-content: flex-start;
   }
 
   .sources.duplicates {
-    min-height: 0;
-  }
-
-  .sources.duplicates .sources-left {
-    justify-content: flex-start;
+   min-height: 0;
   }
 }
 
@@ -298,24 +293,24 @@ const fuzzyHint = computed(() =>
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 /* Find duplicates keeps the same panel shape but with tighter vertical
    rhythm: one source row does not need the batch panel's extra height. */
 .sources.duplicates {
-  margin: 10px 20px 0;
-  padding: 12px 16px;
-  gap: 12px;
+  margin: 8px 20px 0;
+  padding: 10px 16px;
+  gap: 8px;
 }
 
 .sources.duplicates .sources-left {
-  gap: 10px;
+  gap: 8px;
 }
 
 .sources.duplicates .matching-strip {
-  gap: 12px;
-  padding-top: 10px;
+  gap: 8px;
+  padding-top: 6px;
 }
 
 .sources.duplicates .primary-zone {
@@ -339,7 +334,7 @@ const fuzzyHint = computed(() =>
 .batch-col {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -363,7 +358,7 @@ const fuzzyHint = computed(() =>
 .batch-sources {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
-  gap: 22px;
+  gap: 16px;
   min-width: 0;
 }
 
@@ -376,7 +371,7 @@ const fuzzyHint = computed(() =>
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 32px;
+  height: 30px;
   max-width: min(320px, 100%);
   min-width: 0;
   padding: 0 6px 0 11px;
@@ -431,7 +426,7 @@ const fuzzyHint = computed(() =>
 .main-empty {
   display: inline-flex;
   align-items: center;
-  height: 32px;
+  height: 30px;
   padding: 0 12px;
   border: 1px dashed var(--control-border-strong);
   border-radius: 8px;
@@ -445,7 +440,7 @@ const fuzzyHint = computed(() =>
   align-items: center;
   justify-content: center;
   flex: none;
-  height: 32px;
+  height: 30px;
   padding: 0 12px;
   border: 1px solid var(--control-border-soft);
   border-radius: 8px;
@@ -476,9 +471,9 @@ const fuzzyHint = computed(() =>
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
-  padding-top: 10px;
+  padding-top: 6px;
   border-top: 1px solid var(--divider);
 }
 
