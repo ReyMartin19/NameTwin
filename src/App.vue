@@ -49,7 +49,7 @@ const folders = ref<string[]>([])
 const mainFolder = ref<string | null>(null)
 const noiseWords = ref<string[]>([...DEFAULT_NOISE_WORDS])
 const fuzzy = ref(false)
-const theme = ref<ThemeChoice>('system')
+const theme = ref<ThemeChoice>('light')
 
 const scanning = ref(false)
 const progress = ref<ScanProgress>({ filesSeen: 0, foldersVisited: 0, phase: 'main' })
@@ -70,20 +70,12 @@ let unlisten: (() => void) | null = null
 let settingsReady = false
 
 /* ---------- theme ---------- */
-const systemPrefersDark = ref(false)
-let mediaQuery: MediaQueryList | null = null
 
 function applyTheme() {
-  const dark = theme.value === 'dark' || (theme.value === 'system' && systemPrefersDark.value)
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  document.documentElement.dataset.theme = theme.value === 'dark' ? 'dark' : 'light'
 }
 
-function onSystemThemeChange(event: MediaQueryListEvent) {
-  systemPrefersDark.value = event.matches
-  applyTheme()
-}
-
-/** The compact header button cycles the theme instead of using a dropdown. */
+/** The compact header button toggles between light and dark themes. */
 function onThemeChange(next: ThemeChoice) {
   theme.value = next
   applyTheme()
@@ -113,10 +105,6 @@ async function persist() {
 watch([folders, noiseWords, fuzzy, theme, mainFolder], persist, { deep: true })
 
 /* ---------- mode ---------- */
-
-/** Shown in the footer, and as the wordmark's tooltip, rather than crowding the
- *  single-line header. */
-const readOnlyNote = 'Read-only: never changes your files'
 
 function onModeChange(next: AppMode) {
   mode.value = next
@@ -417,9 +405,6 @@ function onCopyFailed() {
 /* ---------- lifecycle ---------- */
 
 onMounted(async () => {
-  mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
-  systemPrefersDark.value = mediaQuery.matches
-  mediaQuery.addEventListener('change', onSystemThemeChange)
   applyTheme()
 
   unlisten = await onScanProgress((p) => {
@@ -435,7 +420,7 @@ onMounted(async () => {
     // value only happens for a hand-edited file.
     noiseWords.value = saved.noiseWords ?? [...DEFAULT_NOISE_WORDS]
     fuzzy.value = saved.fuzzy ?? false
-    theme.value = saved.theme ?? 'system'
+    theme.value = saved.theme === 'dark' ? 'dark' : 'light'
     applyTheme()
   } catch (e) {
     console.error('could not load settings', e)
@@ -446,7 +431,6 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   unlisten?.()
-  mediaQuery?.removeEventListener('change', onSystemThemeChange)
 })
 </script>
 
@@ -490,29 +474,6 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="actions-zone">
-        <span
-          class="read-only"
-          role="note"
-          :title="readOnlyNote"
-          :aria-label="readOnlyNote"
-        >
-          <svg
-            class="lock-icon"
-            viewBox="0 0 16 16"
-            width="14"
-            height="14"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.4"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <rect x="3" y="7" width="10" height="7" rx="2" />
-            <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
-          </svg>
-          <span class="read-only-text" aria-hidden="true">{{ readOnlyNote }}</span>
-        </span>
         <ThemeButton :theme="theme" @change="onThemeChange" />
       </div>
     </header>
@@ -672,7 +633,7 @@ onBeforeUnmount(() => {
     />
 
     <footer class="app-foot">
-      <span class="foot-note">{{ readOnlyNote }}</span>
+      <span class="foot-note" aria-hidden="true"></span>
     </footer>
   </div>
 </template>

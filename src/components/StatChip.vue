@@ -21,10 +21,10 @@ defineProps<{
   display: inline-flex;
   align-items: baseline;
   gap: var(--sp-1);
-  padding: 3px var(--sp-2);
-  background: var(--chip-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
   white-space: nowrap;
 }
 

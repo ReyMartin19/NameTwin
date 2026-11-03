@@ -102,7 +102,21 @@ function tabTooltip(tab: ResultTabSpec): string | undefined {
 
 <template>
   <div class="toolbar" role="toolbar" aria-label="Result filters and export">
-    <div class="toolbar-top">
+    <div class="stats-row">
+      <div class="stats">
+        <StatChip
+          v-for="(stat, i) in stats"
+          :key="i"
+          :label="stat.label"
+          :value="stat.value"
+          :title="stat.title"
+          :muted="stat.muted"
+        />
+        <span v-if="filteredNote" class="filtered-note">{{ filteredNote }}</span>
+      </div>
+    </div>
+
+    <div class="tab-controls-row">
       <div v-if="props.tabs.length" class="tab-row" aria-live="polite">
         <div class="tablist" role="tablist" aria-label="Results sections">
           <button
@@ -127,19 +141,7 @@ function tabTooltip(tab: ResultTabSpec): string | undefined {
         </div>
       </div>
 
-      <div class="stats-row">
-        <div class="stats">
-          <StatChip
-            v-for="(stat, i) in stats"
-            :key="i"
-            :label="stat.label"
-            :value="stat.value"
-            :title="stat.title"
-            :muted="stat.muted"
-          />
-          <span v-if="filteredNote" class="filtered-note">{{ filteredNote }}</span>
-        </div>
-
+      <div class="controls-row">
         <div class="controls">
           <input
             :value="search"
@@ -208,7 +210,15 @@ function tabTooltip(tab: ResultTabSpec): string | undefined {
   gap: var(--sp-2);
 }
 
-.toolbar-top {
+.stats-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.tab-controls-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -221,6 +231,15 @@ function tabTooltip(tab: ResultTabSpec): string | undefined {
   align-items: center;
   min-width: 0;
   flex: 1 1 auto;
+}
+
+.controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--sp-2) var(--sp-3);
+  flex: 0 1 auto;
 }
 
 .tablist {
@@ -290,16 +309,6 @@ select:focus-visible,
   outline-offset: 2px;
 }
 
-.stats-row {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: var(--sp-2) var(--sp-3);
-  flex: 1 1 auto;
-  min-width: min(100%, 380px);
-}
-
 .stats {
   display: flex;
   align-items: center;
@@ -317,6 +326,7 @@ select:focus-visible,
 .controls {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   flex-wrap: wrap;
   gap: var(--sp-2);
   min-width: 0;
@@ -407,8 +417,9 @@ select:focus-visible,
 }
 
 @media (max-width: 700px) {
-  .toolbar-top {
-    align-items: flex-start;
+  .stats-row,
+  .controls-row {
+    width: 100%;
   }
 
   .tab-row {
@@ -428,11 +439,6 @@ select:focus-visible,
 
   .tab {
     flex: 0 0 auto;
-  }
-
-  .stats-row {
-    justify-content: flex-start;
-    width: 100%;
   }
 }
 </style>

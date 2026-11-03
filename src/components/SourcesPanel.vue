@@ -119,18 +119,18 @@ const fuzzyHint = computed(() =>
         <div class="batch-col">
           <span class="section-label">Main folder</span>
           <div class="source-row">
-            <span v-if="mainFolder" class="chip no-remove" :title="mainFolder">
-              <span class="chip-name">{{ lastSegment(mainFolder) }}</span>
-            </span>
-            <span v-else class="main-empty">No main folder</span>
             <button
               type="button"
               class="source-btn"
               :disabled="busy"
               @click="emit('choose-main')"
             >
-              {{ mainFolder ? 'Change' : 'Choose main folder' }}
+              {{ mainFolder ? 'Change' : 'Choose' }}
             </button>
+            <span v-if="mainFolder" class="chip no-remove" :title="mainFolder">
+              <span class="chip-name">{{ lastSegment(mainFolder) }}</span>
+            </span>
+            <span v-else class="main-empty">No main folder</span>
           </div>
         </div>
 
@@ -140,7 +140,7 @@ const fuzzyHint = computed(() =>
           <span class="section-label">New batch</span>
           <div class="source-row">
             <button type="button" class="source-btn" :disabled="busy" @click="emit('add-batch')">
-              + Add batch folder
+              + Add
             </button>
             <span v-for="folder in batchFolders" :key="folder" class="chip" :title="folder">
               <span class="chip-name">{{ lastSegment(folder) }}</span>
@@ -170,8 +170,8 @@ const fuzzyHint = computed(() =>
       </div>
 
       <div class="matching-strip">
-        <span id="fuzzy-label" class="fuzzy-label">Fuzzy matching</span>
         <span class="fuzzy-control">
+          <span id="fuzzy-label" class="fuzzy-label">Fuzzy</span>
           <button
             type="button"
             class="switch"
@@ -503,11 +503,11 @@ const fuzzyHint = computed(() =>
   display: inline-flex;
   align-items: center;
   flex: none;
-  gap: 5px;
-  padding: 4px 5px 4px 4px;
+  gap: 6px;
+  padding: 4px 8px 4px 10px;
   border: 1px solid var(--control-border-soft);
-  border-radius: 999px;
-  background: var(--control-bg);
+  border-radius: 8px;
+  background: transparent;
 }
 
 .fuzzy-info {
@@ -520,15 +520,15 @@ const fuzzyHint = computed(() =>
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   padding: 0;
   border: 1px solid var(--control-border-soft);
   border-radius: 50%;
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
-  font-size: 12px;
+  font-size: 10px;
   font-weight: 600;
   line-height: 1;
   cursor: pointer;
@@ -579,15 +579,16 @@ const fuzzyHint = computed(() =>
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  margin-left: 6px;
-  padding: 1px 7px;
-  border-radius: 9px;
+  min-width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 999px;
   background: var(--badge-bg);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 10px;
   font-weight: 600;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
@@ -603,10 +604,10 @@ const fuzzyHint = computed(() =>
 .switch-track {
   position: relative;
   display: block;
-  width: 40px;
-  height: 22px;
+  width: 32px;
+  height: 18px;
   border: 1px solid var(--switch-off-border);
-  border-radius: 11px;
+  border-radius: 9px;
   background: var(--switch-off-bg);
   transition: background 0.12s ease, border-color 0.12s ease;
 }
@@ -615,8 +616,8 @@ const fuzzyHint = computed(() =>
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 16px;
-  height: 16px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
   background: var(--switch-off-knob);
   transition: transform 0.12s ease, background 0.12s ease;
@@ -628,7 +629,7 @@ const fuzzyHint = computed(() =>
 }
 
 .switch[aria-checked='true'] .switch-thumb {
-  transform: translateX(18px);
+  transform: translateX(14px);
   background: var(--switch-on-knob);
 }
 
@@ -659,16 +660,16 @@ const fuzzyHint = computed(() =>
 }
 
 .primary-action {
-  width: 150px;
-  height: 44px;
-  padding: 0 14px;
+  width: 140px;
+  height: 38px;
+  padding: 0 12px;
   border: 1px solid var(--accent);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--accent);
   color: var(--on-accent);
   font: inherit;
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
   transition: background 0.12s ease, border-color 0.12s ease;
 }

@@ -85,7 +85,7 @@ export interface ScanProgress {
 
 export type AppMode = 'duplicates' | 'batch'
 
-export type ThemeChoice = 'system' | 'light' | 'dark'
+export type ThemeChoice = 'light' | 'dark'
 
 export interface Settings {
   folders: string[]
