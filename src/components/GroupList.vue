@@ -11,13 +11,22 @@ type ListItem =
   | { kind: 'header'; id: string; title: string; count: number; hint?: string }
   | { kind: 'group'; id: string; group: Group; section: 'exact' | 'possible' }
 
-const props = defineProps<{
-  exactGroups: Group[]
-  possibleGroups: Group[]
-  busy: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    exactGroups: Group[]
+    possibleGroups: Group[]
+    busy: boolean
+    section?: 'exact' | 'possible' | 'all'
+    scrollTop?: number
+  }>(),
+  {
+    section: 'all',
+    scrollTop: 0,
+  },
+)
 
 const emit = defineEmits<{
+  (e: 'update:scrollTop', value: number): void
   (e: 'open', path: string): void
   (e: 'reveal', path: string): void
   (e: 'copied'): void
@@ -34,6 +43,7 @@ const PLAIN_RENDER_LIMIT = 300
 const items = computed<ListItem[]>(() => {
   const rows: ListItem[] = []
 
+if (props.section === 'all' || props.section === 'exact') {
   if (props.exactGroups.length > 0) {
     rows.push({
       kind: 'header',
@@ -45,7 +55,9 @@ const items = computed<ListItem[]>(() => {
       rows.push({ kind: 'group', id: `exact-${group.key}`, group, section: 'exact' })
     }
   }
+}
 
+if (props.section === 'all' || props.section === 'possible') {
   if (props.possibleGroups.length > 0) {
     rows.push({
       kind: 'header',
@@ -58,8 +70,9 @@ const items = computed<ListItem[]>(() => {
       rows.push({ kind: 'group', id: `possible-${group.key}`, group, section: 'possible' })
     }
   }
+}
 
-  return rows
+return rows
 })
 
 const usePlainRendering = computed(() => items.value.length <= PLAIN_RENDER_LIMIT)
@@ -93,11 +106,28 @@ onBeforeUnmount(() => {
   widthObserver = null
 })
 
+function syncScrollPosition() {
+  if (!scroller.value) return
+  const target = (scroller.value as { $el?: { scrollTop?: number } } | null)?.$el
+  if (target && typeof props.scrollTop === 'number') {
+    target.scrollTop = props.scrollTop
+  }
+}
+
 watch(
   () => [props.exactGroups, props.possibleGroups],
   async () => {
     await nextTick()
-    scroller.value?.scrollToItem(0)
+    syncScrollPosition()
+    if (props.scrollTop === 0) scroller.value?.scrollToItem(0)
+  },
+)
+
+watch(
+  () => props.scrollTop,
+  async () => {
+    await nextTick()
+    syncScrollPosition()
   },
 )
 </script>
@@ -133,6 +163,7 @@ watch(
       :min-item-size="minItemSize"
       key-field="id"
       :buffer="600"
+      @scroll="emit('update:scrollTop', ($event.target as HTMLElement).scrollTop)"
     >
       <template #default="{ item, active }">
         <DynamicScrollerItem

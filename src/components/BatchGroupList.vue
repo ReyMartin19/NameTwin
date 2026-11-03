@@ -14,14 +14,23 @@ type ListItem =
   | { kind: 'header'; id: string; title: string; count: number; hint?: string }
   | { kind: 'group'; id: string; group: BatchGroup; possible: boolean }
 
-const props = defineProps<{
-  matchGroups: BatchGroup[]
-  possibleGroups: BatchGroup[]
-  notInMain: BatchGroup[]
-  busy: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    matchGroups: BatchGroup[]
+    possibleGroups: BatchGroup[]
+    notInMain: BatchGroup[]
+    busy: boolean
+    section?: 'match' | 'possible' | 'not-in-main' | 'all'
+    scrollTop?: number
+  }>(),
+  {
+    section: 'all',
+    scrollTop: 0,
+  },
+)
 
 const emit = defineEmits<{
+  (e: 'update:scrollTop', value: number): void
   (e: 'open', path: string): void
   (e: 'reveal', path: string): void
   (e: 'copied'): void
@@ -38,6 +47,7 @@ const PLAIN_RENDER_LIMIT = 300
 const items = computed<ListItem[]>(() => {
   const rows: ListItem[] = []
 
+if (props.section === 'all' || props.section === 'match') {
   if (props.matchGroups.length > 0) {
     rows.push({
       kind: 'header',
@@ -50,7 +60,9 @@ const items = computed<ListItem[]>(() => {
       rows.push({ kind: 'group', id: `match-${group.key}`, group, possible: false })
     }
   }
+}
 
+if (props.section === 'all' || props.section === 'possible') {
   if (props.possibleGroups.length > 0) {
     rows.push({
       kind: 'header',
@@ -63,7 +75,9 @@ const items = computed<ListItem[]>(() => {
       rows.push({ kind: 'group', id: `possible-${group.key}`, group, possible: true })
     }
   }
+}
 
+if (props.section === 'all' || props.section === 'not-in-main') {
   if (props.notInMain.length > 0) {
     rows.push({
       kind: 'header',
@@ -76,8 +90,9 @@ const items = computed<ListItem[]>(() => {
       rows.push({ kind: 'group', id: `new-${group.key}`, group, possible: false })
     }
   }
+}
 
-  return rows
+return rows
 })
 
 const usePlainRendering = computed(() => items.value.length <= PLAIN_RENDER_LIMIT)
@@ -115,16 +130,32 @@ onBeforeUnmount(() => {
   widthObserver = null
 })
 
+function syncScrollPosition() {
+  if (!scroller.value) return
+  const target = (scroller.value as { $el?: { scrollTop?: number } } | null)?.$el
+  if (target && typeof props.scrollTop === 'number') {
+    target.scrollTop = props.scrollTop
+  }
+}
+
 /** When the result changes, start from the top rather than keeping a scroll
- *  offset that may no longer exist. */
+*  offset that may no longer exist. */
 watch(
-  () => [props.matchGroups, props.possibleGroups, props.notInMain],
+() => [props.matchGroups, props.possibleGroups, props.notInMain],
+async () => {
+  await nextTick()
+  syncScrollPosition()
+  if (props.scrollTop === 0) scroller.value?.scrollToItem(0)
+},
+)
+
+watch(
+  () => props.scrollTop,
   async () => {
     await nextTick()
-    scroller.value?.scrollToItem(0)
+    syncScrollPosition()
   },
-)
-</script>
+)</script>
 
 <template>
   <div class="group-list" ref="listElement">
@@ -160,6 +191,7 @@ watch(
       :min-item-size="minItemSize"
       key-field="id"
       :buffer="600"
+      @scroll="emit('update:scrollTop', ($event.target as HTMLElement).scrollTop)"
     >
       <template #default="{ item, active }">
         <DynamicScrollerItem

@@ -101,6 +101,7 @@ async function startCheck() {
       props.noiseWords,
       props.fuzzy,
     )
+    activeBatchTab.value = defaultBatchTab()
   } catch (e) {
     emit('error', `Batch check failed: ${e}`)
   } finally {
@@ -186,12 +187,8 @@ interface StatSpec {
 const summaryStats = computed<StatSpec[]>(() => {
   const r = result.value
   if (!r) return []
-  const c = r.counts
   return [
     { label: 'batch files', value: formatCount(r.totalBatchFiles) },
-    { label: 'match main', value: formatCount(c.batchMatched) },
-    { label: 'not in main', value: formatCount(c.batchNotInMain), muted: true },
-    { label: 'unparsed', value: formatCount(c.batchUnparsed), muted: true },
     { label: 'skipped', value: formatCount(r.skippedItems), muted: true },
     {
       label: 'main files compared',
@@ -201,6 +198,72 @@ const summaryStats = computed<StatSpec[]>(() => {
     },
   ]
 })
+
+const batchTabs = computed(() => {
+  const r = result.value
+  if (!r) return []
+
+  const filteredMatch = matchGroups.value.length
+  const filteredPossible = possibleGroups.value.length
+  const filteredNotInMain = notInMain.value.length
+  const filteredUnparsed = unparsedFiles.value.length
+  return [
+    {
+      id: 'match',
+      label: 'Matches in main',
+      count: filteredMatch,
+      total: r.matchGroups.length,
+      title: `Filtered: ${formatCount(filteredMatch)} • Total: ${formatCount(r.matchGroups.length)}`,
+      visible: filteredMatch > 0 || r.matchGroups.length > 0,
+    },
+    {
+      id: 'possible',
+      label: 'Possible matches',
+      count: filteredPossible,
+      total: r.possibleGroups.length,
+      title: `Filtered: ${formatCount(filteredPossible)} • Total: ${formatCount(r.possibleGroups.length)}`,
+      visible: props.fuzzy || filteredPossible > 0,
+    },
+    {
+      id: 'not-in-main',
+      label: 'Not in main',
+      count: filteredNotInMain,
+      total: r.notInMain.length,
+      title: `Filtered: ${formatCount(filteredNotInMain)} • Total: ${formatCount(r.notInMain.length)}`,
+      visible: filteredNotInMain > 0 || r.notInMain.length > 0,
+    },
+    {
+      id: 'unparsed',
+      label: 'Unparsed (batch)',
+      count: filteredUnparsed,
+      total: r.unparsedBatch.length,
+      title: `Filtered: ${formatCount(filteredUnparsed)} • Total: ${formatCount(r.unparsedBatch.length)}`,
+      visible: filteredUnparsed > 0,
+    },
+  ].filter((tab) => tab.visible !== false)
+})
+
+const activeBatchTab = ref<'match' | 'possible' | 'not-in-main' | 'unparsed'>('match')
+const batchScroll = ref<Record<string, number>>({ match: 0, possible: 0, 'not-in-main': 0, unparsed: 0 })
+
+function defaultBatchTab(): 'match' | 'possible' | 'not-in-main' | 'unparsed' {
+  const r = result.value
+  if (!r) return 'match'
+
+  const tabs = [
+    { id: 'match', count: r.matchGroups.length, visible: true },
+    {
+      id: 'possible',
+      count: r.possibleGroups.length,
+      visible: props.fuzzy || r.possibleGroups.length > 0,
+    },
+    { id: 'not-in-main', count: r.notInMain.length, visible: true },
+    { id: 'unparsed', count: r.unparsedBatch.length, visible: r.unparsedBatch.length > 0 },
+  ]
+
+  const firstWithResults = tabs.find((tab) => tab.visible && tab.count > 0)
+  return (firstWithResults?.id ?? tabs[0].id) as 'match' | 'possible' | 'not-in-main' | 'unparsed'
+}
 
 const filteredNote = computed(() =>
   filtered.value
@@ -297,6 +360,8 @@ const phaseLabel = computed(() =>
     <!-- Results toolbar, present only once a check has produced results. -->
     <div v-if="result" class="toolbar-row">
       <ResultsToolbar
+        :tabs="batchTabs"
+        :active-tab="activeBatchTab"
         :stats="summaryStats"
         :search="search"
         :type-filter="typeFilter"
@@ -311,6 +376,7 @@ const phaseLabel = computed(() =>
         @update:type-filter="typeFilter = $event"
         @update:sort-mode="sortMode = $event"
         @update:show-only-newer="onlyNewer = $event"
+        @update:active-tab="activeBatchTab = $event as 'match' | 'possible' | 'not-in-main' | 'unparsed'"
         @export="exportResults"
       />
     </div>
@@ -322,26 +388,75 @@ const phaseLabel = computed(() =>
 
       <template v-else>
         <div class="list-area">
-          <p v-if="totalGroupCount === 0" class="empty-state">
+          <p v-if="activeBatchTab === 'match' && totalGroupCount === 0" class="empty-state">
             Every new file already matches a main file
           </p>
-          <p v-else-if="visibleGroupCount === 0" class="empty-state">
-            No groups match the current filters.
+          <p v-else-if="activeBatchTab === 'match' && totalGroupCount > 0 && matchGroups.length === 0" class="empty-state">
+            No matches in main match the current filters.
           </p>
           <BatchGroupList
-            v-else
+            v-else-if="activeBatchTab === 'match' && totalGroupCount > 0 && matchGroups.length > 0"
+            :key="activeBatchTab"
+            section="match"
             :match-groups="matchGroups"
-            :possible-groups="possibleGroups"
-            :not-in-main="notInMain"
+            :possible-groups="[]"
+            :not-in-main="[]"
             :busy="scanning"
+            :scroll-top="batchScroll[activeBatchTab] || 0"
+            @update:scroll-top="batchScroll[activeBatchTab] = $event"
             @open="$emit('open', $event)"
             @reveal="$emit('reveal', $event)"
             @copied="$emit('copied')"
             @copy-failed="$emit('copy-failed')"
           />
-        </div>
 
-        <UnparsedList v-if="unparsedFiles.length" :files="unparsedFiles" class="unparsed-area" />
+          <p v-else-if="activeBatchTab === 'possible' && possibleGroups.length === 0" class="empty-state">
+            No possible matches. Turn on fuzzy matching and scan again to look for near-matches.
+          </p>
+          <BatchGroupList
+            v-else-if="activeBatchTab === 'possible' && possibleGroups.length > 0"
+            :key="activeBatchTab"
+            section="possible"
+            :match-groups="[]"
+            :possible-groups="possibleGroups"
+            :not-in-main="[]"
+            :busy="scanning"
+            :scroll-top="batchScroll[activeBatchTab] || 0"
+            @update:scroll-top="batchScroll[activeBatchTab] = $event"
+            @open="$emit('open', $event)"
+            @reveal="$emit('reveal', $event)"
+            @copied="$emit('copied')"
+            @copy-failed="$emit('copy-failed')"
+          />
+
+          <p v-else-if="activeBatchTab === 'not-in-main' && notInMain.length === 0" class="empty-state">
+            No new names are outside the main folder.
+          </p>
+          <BatchGroupList
+            v-else-if="activeBatchTab === 'not-in-main' && notInMain.length > 0"
+            :key="activeBatchTab"
+            section="not-in-main"
+            :match-groups="[]"
+            :possible-groups="[]"
+            :not-in-main="notInMain"
+            :busy="scanning"
+            :scroll-top="batchScroll[activeBatchTab] || 0"
+            @update:scroll-top="batchScroll[activeBatchTab] = $event"
+            @open="$emit('open', $event)"
+            @reveal="$emit('reveal', $event)"
+            @copied="$emit('copied')"
+            @copy-failed="$emit('copy-failed')"
+          />
+
+          <p v-else-if="activeBatchTab === 'unparsed' && unparsedFiles.length === 0" class="empty-state">
+            No unparsed batch names found.
+          </p>
+          <UnparsedList
+            v-else-if="activeBatchTab === 'unparsed' && unparsedFiles.length > 0"
+            :files="unparsedFiles"
+            class="unparsed-area"
+          />
+        </div>
       </template>
     </div>
   </div>

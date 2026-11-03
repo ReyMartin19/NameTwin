@@ -187,6 +187,7 @@ async function startScan() {
   try {
     const scan = await scanFolders(folders.value, noiseWords.value, fuzzy.value)
     result.value = scan
+    activeDuplicateTab.value = defaultDuplicateTab()
   } catch (e) {
     showError(`Scan failed: ${e}`)
   } finally {
@@ -258,28 +259,73 @@ interface StatSpec {
 const summaryStats = computed<StatSpec[]>(() => {
   const r = result.value
   if (!r) return []
-  const stats: StatSpec[] = [
+  return [
     { label: 'files scanned', value: formatCount(r.totalFiles) },
     {
-      label: r.exactGroups.length === 1 ? 'duplicate group' : 'duplicate groups',
-      value: formatCount(r.exactGroups.length),
+      label: 'skipped',
+      value: formatCount(r.skippedItems),
+      title: 'Unreadable items skipped',
+      muted: true,
     },
   ]
-  if (fuzzy.value) {
-    stats.push({
-      label: r.possibleGroups.length === 1 ? 'possible group' : 'possible groups',
-      value: formatCount(r.possibleGroups.length),
-      muted: true,
-    })
-  }
-  stats.push({
-    label: 'skipped',
-    value: formatCount(r.skippedItems),
-    title: 'Unreadable items skipped',
-    muted: true,
-  })
-  return stats
 })
+
+const duplicateTabs = computed(() => {
+  const r = result.value
+  if (!r) return []
+
+  const filteredExact = exactGroups.value.length
+  const filteredPossible = possibleGroups.value.length
+  const filteredUnparsed = unparsedFiles.value.length
+
+  return [
+    {
+      id: 'duplicate',
+      label: 'Duplicate groups',
+      count: filteredExact,
+      total: r.exactGroups.length,
+      title: `Filtered: ${formatCount(filteredExact)} • Total: ${formatCount(r.exactGroups.length)}`,
+      visible: filteredExact > 0 || r.exactGroups.length > 0,
+    },
+    {
+      id: 'possible',
+      label: 'Possible groups',
+      count: filteredPossible,
+      total: r.possibleGroups.length,
+      title: `Filtered: ${formatCount(filteredPossible)} • Total: ${formatCount(r.possibleGroups.length)}`,
+      visible: fuzzy.value || filteredPossible > 0,
+    },
+    {
+      id: 'unparsed',
+      label: 'Unparsed names',
+      count: filteredUnparsed,
+      total: r.unparsed.length,
+      title: `Filtered: ${formatCount(filteredUnparsed)} • Total: ${formatCount(r.unparsed.length)}`,
+      visible: filteredUnparsed > 0,
+    },
+  ].filter((tab) => tab.visible !== false)
+})
+
+const activeDuplicateTab = ref('duplicate')
+const duplicateScroll = ref<Record<string, number>>({ duplicate: 0, possible: 0, unparsed: 0 })
+
+function defaultDuplicateTab(): string {
+  const r = result.value
+  if (!r) return 'duplicate'
+
+  const tabs = [
+    { id: 'duplicate', count: r.exactGroups.length, visible: true },
+    {
+      id: 'possible',
+      count: r.possibleGroups.length,
+      visible: fuzzy.value || r.possibleGroups.length > 0,
+    },
+    { id: 'unparsed', count: r.unparsed.length, visible: r.unparsed.length > 0 },
+  ]
+
+  const firstWithResults = tabs.find((tab) => tab.visible && tab.count > 0)
+  return firstWithResults?.id ?? tabs[0].id
+}
 
 const filteredNote = computed(() =>
   filtered.value
@@ -504,6 +550,8 @@ onBeforeUnmount(() => {
       <!-- Row 3: results toolbar, only once a scan has produced results. -->
       <div v-if="result" class="toolbar-row">
         <ResultsToolbar
+          :tabs="duplicateTabs"
+          :active-tab="activeDuplicateTab"
           :stats="summaryStats"
           :search="search"
           :type-filter="typeFilter"
@@ -517,6 +565,7 @@ onBeforeUnmount(() => {
           @update:search="search = $event"
           @update:type-filter="typeFilter = $event"
           @update:sort-mode="sortMode = $event"
+          @update:active-tab="activeDuplicateTab = $event"
           @export="exportResults"
         />
       </div>
@@ -526,23 +575,60 @@ onBeforeUnmount(() => {
 
         <template v-else>
           <div class="list-area">
-            <p v-if="totalGroupCount === 0" class="empty-state">No duplicates found</p>
-            <p v-else-if="visibleGroupCount === 0" class="empty-state">
+            <p v-if="activeDuplicateTab === 'duplicate' && totalGroupCount === 0" class="empty-state">
+              No duplicates found
+            </p>
+            <p
+              v-else-if="activeDuplicateTab === 'duplicate' && totalGroupCount > 0 && exactGroups.length === 0"
+              class="empty-state"
+            >
               No duplicate groups match the current filters.
             </p>
             <GroupList
-              v-else
+              v-else-if="activeDuplicateTab === 'duplicate' && totalGroupCount > 0 && exactGroups.length > 0"
+              :key="activeDuplicateTab"
+              section="exact"
               :exact-groups="exactGroups"
-              :possible-groups="possibleGroups"
+              :possible-groups="[]"
               :busy="scanning"
+              :scroll-top="duplicateScroll[activeDuplicateTab] || 0"
+              @update:scroll-top="duplicateScroll[activeDuplicateTab] = $event"
               @open="onOpen"
               @reveal="onReveal"
               @copied="onCopied"
               @copy-failed="onCopyFailed"
             />
-          </div>
 
-          <UnparsedList v-if="unparsedFiles.length" :files="unparsedFiles" class="unparsed-area" />
+            <p
+              v-else-if="activeDuplicateTab === 'possible' && possibleGroups.length === 0"
+              class="empty-state"
+            >
+              No possible groups. Turn on fuzzy matching and scan again to look for near-matches.
+            </p>
+            <GroupList
+              v-else-if="activeDuplicateTab === 'possible' && possibleGroups.length > 0"
+              :key="activeDuplicateTab"
+              section="possible"
+              :exact-groups="[]"
+              :possible-groups="possibleGroups"
+              :busy="scanning"
+              :scroll-top="duplicateScroll[activeDuplicateTab] || 0"
+              @update:scroll-top="duplicateScroll[activeDuplicateTab] = $event"
+              @open="onOpen"
+              @reveal="onReveal"
+              @copied="onCopied"
+              @copy-failed="onCopyFailed"
+            />
+
+            <p v-else-if="activeDuplicateTab === 'unparsed' && unparsedFiles.length === 0" class="empty-state">
+              No unparsed names found.
+            </p>
+            <UnparsedList
+              v-else-if="activeDuplicateTab === 'unparsed' && unparsedFiles.length > 0"
+              :files="unparsedFiles"
+              class="unparsed-area"
+            />
+          </div>
         </template>
       </main>
     </template>
