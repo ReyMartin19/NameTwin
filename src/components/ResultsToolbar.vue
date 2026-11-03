@@ -177,7 +177,7 @@ const TYPES: { value: TypeFilter; label: string }[] = [
 
 .seg.active {
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .only-newer {

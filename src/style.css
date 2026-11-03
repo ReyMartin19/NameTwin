@@ -13,6 +13,30 @@
   --radius-lg: 8px;
   --radius-pill: 999px;
 
+  /* Page and panel surfaces for the top navigation area. Result cards use
+     --surface so they keep their own hierarchy while the chrome matches the
+     mockup. */
+  --page-bg: #f3f5f8;
+  --panel-bg: #ffffff;
+  --panel-border: #dde2e9;
+  --control-bg: #f0f3f7;
+  --control-bg-alt: #e8ecf2;
+  --control-border: #d3d9e2;
+  --control-border-strong: #c6ced9;
+  --control-border-soft: #bcc5d2;
+  --divider: #e3e7ed;
+  --text-secondary: #4f5966;
+  --mode-active-bg: #dce6fb;
+  --mode-active-fg: #173a78;
+  --switch-off-bg: #cdd4de;
+  --switch-off-border: #bcc5d2;
+  --switch-off-knob: #ffffff;
+  --switch-on-knob: #ffffff;
+  --badge-bg: #e3e8ef;
+  --primary-disabled-bg: #d9e1ee;
+  --primary-disabled-fg: #5f6b7d;
+  --primary-disabled-border: #cdd6e3;
+
   --surface: #ffffff;
   --surface-hover: #f6f7f9;
   --chip-bg: #f0f2f5;
@@ -20,8 +44,11 @@
   --border: #d8dce2;
   --border-subtle: #e8ebef;
   --text: #16191d;
-  --text-muted: #656d78;
+  --text-muted: #5b6470;
   --accent: #2f6feb;
+  --accent-hover: #245fd0;
+  --accent-active: #1e53c0;
+  --on-accent: #ffffff;
   --accent-excel: #217346;
   --accent-word: #2b579a;
   --badge-newest-bg: #e2f0e6;
@@ -43,7 +70,6 @@
   --edge-batch: #2f6feb;
   /* Faint wash behind the newest row in a group. */
   --row-newest-bg: #f4f8ff;
-  --panel-bg: #ffffff;
   --toolbar-shadow: rgb(0 0 0 / 0.06);
   --footer-fg: #656d78;
   --danger: #c0392b;
@@ -51,6 +77,28 @@
 }
 
 :root[data-theme='dark'] {
+  /* Dark values taken from the mockup. */
+  --page-bg: #101216;
+  --panel-bg: #171a1f;
+  --panel-border: #23262d;
+  --control-bg: #1b1e24;
+  --control-bg-alt: #1d2128;
+  --control-border: #2a2e36;
+  --control-border-strong: #2f3440;
+  --control-border-soft: #343a46;
+  --divider: #262a32;
+  --text-secondary: #a9b0bc;
+  --mode-active-bg: #2f3748;
+  --mode-active-fg: #ffffff;
+  --switch-off-bg: #313641;
+  --switch-off-border: #3a404b;
+  --switch-off-knob: #a9b0bc;
+  --switch-on-knob: #08101f;
+  --badge-bg: #2a2f3a;
+  --primary-disabled-bg: #2a3242;
+  --primary-disabled-fg: #9aa6bb;
+  --primary-disabled-border: #333c4d;
+
   --surface: #1b1e23;
   --surface-hover: #23272e;
   --chip-bg: #2a2f37;
@@ -58,8 +106,11 @@
   --border: #363c45;
   --border-subtle: #2b3038;
   --text: #e8eaed;
-  --text-muted: #9aa3ae;
-  --accent: #5b8dff;
+  --text-muted: #9aa2af;
+  --accent: #6b97ff;
+  --accent-hover: #82a8ff;
+  --accent-active: #5b88ee;
+  --on-accent: #08101f;
   --accent-excel: #3fa06a;
   --accent-word: #4a7fd0;
   --badge-newest-bg: #1e3327;
@@ -79,11 +130,10 @@
   --edge-main: #6b7480;
   --edge-batch: #5b8dff;
   --row-newest-bg: #1a2230;
-  --panel-bg: #21252b;
   --toolbar-shadow: rgb(0 0 0 / 0.4);
   --footer-fg: #9aa3ae;
   --danger: #e06c5e;
-  --focus: #5b8dff;
+  --focus: #6b97ff;
 }
 
 * {
@@ -97,7 +147,7 @@ body {
 }
 
 body {
-  background: var(--surface);
+  background: var(--page-bg);
   color: var(--text);
   font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
   font-size: 14px;
@@ -134,11 +184,12 @@ body {
 .btn.primary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
 }
 
 .btn.primary:hover:not(:disabled) {
-  filter: brightness(1.08);
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 .btn.danger {

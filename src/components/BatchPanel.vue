@@ -6,7 +6,7 @@ import ResultsToolbar from './ResultsToolbar.vue'
 import SourcesPanel from './SourcesPanel.vue'
 import UnparsedList from './UnparsedList.vue'
 import { cancelScan, checkBatch, exportBatchCsv } from '../lib/api'
-import { formatCount, lastSegment } from '../lib/format'
+import { formatCount } from '../lib/format'
 import type { BatchGroup, BatchResult, ScanProgress } from '../types'
 
 type TypeFilter = 'all' | 'excel' | 'word'
@@ -270,6 +270,9 @@ const phaseLabel = computed(() =>
   <div class="batch">
     <!-- Same Sources panel shape as duplicate mode, in the same position. -->
     <SourcesPanel
+      mode="batch"
+      :main-folder="mainFolder"
+      :batch-folders="batchFolders"
       :scanning="scanning"
       :progress-text="scanProgressText"
       :progress-counts="scanProgressCounts"
@@ -278,54 +281,18 @@ const phaseLabel = computed(() =>
       :fuzzy="fuzzy"
       :noise-word-count="noiseWords.length"
       :busy="scanning"
-      @add="addBatchFolders"
+      @add-batch="addBatchFolders"
+      @remove-batch="removeBatchFolder"
+      @choose-main="chooseMain"
       @start="startCheck"
       @cancel="cancel"
       @update:fuzzy="emit('update:fuzzy', $event)"
       @open-noise="emit('open-noise')"
-    >
-      <div class="main-slot">
-        <div class="main-chip" :class="{ empty: !mainFolder }">
-          <span class="main-label">Main</span>
-          <span v-if="mainFolder" class="main-name" :title="mainFolder">
-            {{ lastSegment(mainFolder) }}
-          </span>
-          <span v-else class="main-name muted">not chosen</span>
-          <button
-            type="button"
-            class="btn secondary small"
-            :disabled="scanning"
-            @click="chooseMain"
-          >
-            {{ mainFolder ? 'Change' : 'Choose' }}
-          </button>
-        </div>
+    />
 
-        <div class="batch-folder-slot">
-          <span class="slot-label">New batch folders</span>
-          <div class="chip-row">
-            <span v-for="folder in batchFolders" :key="folder" class="chip" :title="folder">
-              <span class="chip-name">{{ lastSegment(folder) }}</span>
-              <button
-                type="button"
-                class="chip-remove"
-                :aria-label="`Remove ${folder}`"
-                :disabled="scanning"
-                @click="removeBatchFolder(folder)"
-              >
-                ×
-              </button>
-            </span>
-            <button type="button" class="btn small" :disabled="scanning" @click="addBatchFolders">
-              Add batch folder
-            </button>
-          </div>
-          <p v-if="batchFolders.length === 0" class="slot-hint">
-            Add at least one new batch folder to check.
-          </p>
-        </div>
-      </div>
-    </SourcesPanel>
+    <!-- Errors, notices and the export confirmation belong directly under the
+         sources panel, above the results toolbar. -->
+    <slot name="banners" />
 
     <!-- Results toolbar, present only once a check has produced results. -->
     <div v-if="result" class="toolbar-row">
@@ -388,118 +355,13 @@ const phaseLabel = computed(() =>
   min-height: 0;
 }
 
-/* Two labelled source slots side by side, wrapping to one column when narrow. */
-.main-slot {
-  display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: var(--sp-2) var(--sp-4);
-  min-width: 0;
-}
-
-.batch-folder-slot {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-  min-width: 0;
-  flex: 1;
-}
-
-.slot-label {
-  font-size: 11px;
-  font-weight: 650;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-muted);
-}
-
-.slot-hint {
-  margin: 0;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.main-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-  max-width: 340px;
-  height: var(--control-h);
-  padding: 0 var(--sp-1) 0 var(--sp-3);
-  background: var(--chip-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  font-size: 12px;
-}
-
-.main-label {
-  font-weight: 650;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  font-size: 10px;
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
-.main-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-
-.main-name.muted {
-  color: var(--text-muted);
-  font-weight: 400;
-}
-
-.chip-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-}
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-1);
-  max-width: 260px;
-  height: var(--control-h-sm);
-  background: var(--chip-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  padding: 0 var(--sp-1) 0 var(--sp-2);
-  font-size: 12px;
-}
-
-.chip-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chip-remove {
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  font-size: 14px;
-  line-height: 1;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-}
-
-.chip-remove:hover:not(:disabled) {
-  color: var(--danger);
-}
-
 .toolbar-row {
   flex: none;
-  padding: var(--sp-2) var(--sp-4);
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--surface);
+  margin: 10px 20px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  background: var(--panel-bg);
 }
 
 .results {
@@ -507,7 +369,7 @@ const phaseLabel = computed(() =>
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  padding: var(--sp-3) 20px var(--sp-4);
 }
 
 .list-area {

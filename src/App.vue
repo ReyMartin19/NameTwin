@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
+import BannerStack from './components/BannerStack.vue'
 import BatchPanel from './components/BatchPanel.vue'
 import GroupList from './components/GroupList.vue'
 import NoiseWordsDialog from './components/NoiseWordsDialog.vue'
@@ -18,7 +19,7 @@ import {
   scanFolders,
   showInFolder,
 } from './lib/api'
-import { formatCount, lastSegment, truncateMiddle } from './lib/format'
+import { formatCount } from './lib/format'
 import type {
   AppMode,
   Group,
@@ -37,8 +38,8 @@ const DEFAULT_NOISE_WORDS = [
 ]
 
 const MODE_OPTIONS: { value: AppMode; label: string }[] = [
-  { value: 'duplicates', label: 'Find duplicates' },
-  { value: 'batch', label: 'Check new batch' },
+  { value: 'duplicates', label: 'Duplicates' },
+  { value: 'batch', label: 'Batch' },
 ]
 
 const mode = ref<AppMode>('duplicates')
@@ -405,88 +406,101 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app">
-    <!-- Row 1: slim single-line header, identical in both modes. -->
+    <!-- Row 1: 52px header. The logo and mode switch share the left side; the
+         right-hand track holds the read-only note and theme control. -->
     <header class="topbar">
-      <h1 class="brand" :title="readOnlyNote">NameTwin</h1>
-
-      <div class="mode-switch" role="group" aria-label="Mode">
-        <button
-          v-for="option in MODE_OPTIONS"
-          :key="option.value"
-          type="button"
-          class="mode"
-          :class="{ active: mode === option.value }"
-          :aria-pressed="mode === option.value"
-          @click="onModeChange(option.value)"
-        >
-          {{ option.label }}
-        </button>
+      <div class="brand-zone">
+        <span class="app-mark" aria-hidden="true">
+          <svg
+            viewBox="0 0 24 24"
+            width="24"
+            height="24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linejoin="round"
+          >
+            <rect x="3.2" y="8" width="12.8" height="12.8" rx="3.2" />
+            <rect x="8" y="3.2" width="12.8" height="12.8" rx="3.2" />
+          </svg>
+        </span>
+        <h1 class="sr-only">NameTwin</h1>
       </div>
 
-      <div class="spacer"></div>
-
-      <ThemeButton :theme="theme" @change="onThemeChange" />
-    </header>
-
-    <div v-if="error" class="banner error" role="alert">
-      <span class="banner-text">{{ error }}</span>
-      <button type="button" class="banner-close" aria-label="Dismiss" @click="dismissError">×</button>
-    </div>
-
-    <div v-if="notice" class="banner notice" role="status">
-      <span class="banner-text">{{ notice }}</span>
-      <button type="button" class="banner-close" aria-label="Dismiss" @click="dismissNotice">×</button>
-    </div>
-
-    <div v-if="exportedPath" class="banner success" role="status">
-      <span class="banner-text">
-        Saved to <span class="path" :title="exportedPath">{{ truncateMiddle(exportedPath, 80) }}</span>
-      </span>
-      <button type="button" class="btn small" @click="onReveal(exportedPath)">Open folder</button>
-      <button type="button" class="banner-close" aria-label="Dismiss" @click="exportedPath = ''">×</button>
-    </div>
-
-    <!-- Row 2: the Sources panel, in the same position in both modes. -->
-    <SourcesPanel
-      v-if="mode === 'duplicates'"
-      :scanning="scanning"
-      :progress-text="scanProgressText"
-      :progress-counts="scanProgressCounts"
-      primary-label="Scan"
-      :can-start="folders.length > 0"
-      :fuzzy="fuzzy"
-      :noise-word-count="noiseWords.length"
-      :busy="scanning"
-      @add="addFolders"
-      @start="startScan"
-      @cancel="cancel"
-      @update:fuzzy="fuzzy = $event"
-      @open-noise="noiseDialogOpen = true"
-    >
-      <div class="slot">
-        <span class="slot-label">Folders to scan</span>
-        <div class="chip-row">
-          <span v-for="folder in folders" :key="folder" class="chip" :title="folder">
-            <span class="chip-name">{{ lastSegment(folder) }}</span>
-            <button
-              type="button"
-              class="chip-remove"
-              :aria-label="`Remove ${folder}`"
-              :disabled="scanning"
-              @click="removeFolder(folder)"
-            >
-              ×
-            </button>
-          </span>
-          <button type="button" class="btn small" :disabled="scanning" @click="addFolders">
-            Add folder
+      <div class="mode-zone">
+        <div class="mode-switch" role="group" aria-label="Mode">
+          <button
+            v-for="option in MODE_OPTIONS"
+            :key="option.value"
+            type="button"
+            class="mode"
+            :class="{ active: mode === option.value }"
+            :aria-pressed="mode === option.value"
+            @click="onModeChange(option.value)"
+          >
+            {{ option.label }}
           </button>
         </div>
-        <p v-if="folders.length === 0" class="slot-hint">Add at least one folder to scan.</p>
       </div>
-    </SourcesPanel>
 
+      <div class="actions-zone">
+        <span
+          class="read-only"
+          role="note"
+          :title="readOnlyNote"
+          :aria-label="readOnlyNote"
+        >
+          <svg
+            class="lock-icon"
+            viewBox="0 0 16 16"
+            width="14"
+            height="14"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.4"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="3" y="7" width="10" height="7" rx="2" />
+            <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+          </svg>
+          <span class="read-only-text" aria-hidden="true">{{ readOnlyNote }}</span>
+        </span>
+        <ThemeButton :theme="theme" @change="onThemeChange" />
+      </div>
+    </header>
+
+    <!-- Row 2: one Sources panel, in the same position in both modes. -->
     <template v-if="mode === 'duplicates'">
+      <SourcesPanel
+        mode="duplicates"
+        :folders="folders"
+        :scanning="scanning"
+        :progress-text="scanProgressText"
+        :progress-counts="scanProgressCounts"
+        primary-label="Scan"
+        :can-start="folders.length > 0"
+        :fuzzy="fuzzy"
+        :noise-word-count="noiseWords.length"
+        :busy="scanning"
+        @add-folder="addFolders"
+        @remove-folder="removeFolder"
+        @start="startScan"
+        @cancel="cancel"
+        @update:fuzzy="fuzzy = $event"
+        @open-noise="noiseDialogOpen = true"
+      />
+
+      <BannerStack
+        :error="error"
+        :notice="notice"
+        :exported-path="exportedPath"
+        @dismiss-error="dismissError"
+        @dismiss-notice="dismissNotice"
+        @clear-export="exportedPath = ''"
+        @reveal="onReveal"
+      />
       <!-- Row 3: results toolbar, only once a scan has produced results. -->
       <div v-if="result" class="toolbar-row">
         <ResultsToolbar
@@ -549,7 +563,19 @@ onBeforeUnmount(() => {
       @reveal="onReveal"
       @copied="onCopied"
       @copy-failed="onCopyFailed"
-    />
+    >
+      <template #banners>
+        <BannerStack
+          :error="error"
+          :notice="notice"
+          :exported-path="exportedPath"
+          @dismiss-error="dismissError"
+          @dismiss-notice="dismissNotice"
+          @clear-export="exportedPath = ''"
+          @reveal="onReveal"
+        />
+      </template>
+    </BatchPanel>
 
     <NoiseWordsDialog
       :open="noiseDialogOpen"
@@ -573,179 +599,117 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 
-/* Row 1: slim, one line, never wraps. */
+/* Row 1: fixed 52px header. The logo and the mode switch sit together on the
+   left; the right-hand track holds the read-only note and theme control. */
 .topbar {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 22px;
+  flex: none;
+  height: 52px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--panel-border);
+  background: var(--page-bg);
+}
+
+.brand-zone {
   display: flex;
   align-items: center;
-  gap: var(--sp-3);
-  height: var(--control-h);
-  padding: var(--sp-2) var(--sp-4);
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
+  min-width: 0;
+}
+
+.app-mark {
+  display: inline-flex;
   flex: none;
+  color: var(--accent);
 }
 
-.brand {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 650;
-  white-space: nowrap;
+.mode-zone {
+  display: flex;
+  justify-content: flex-start;
+  min-width: 0;
 }
 
+/* Plain text tabs: no background container, so the two modes read as simple
+   links beside the logo. The active mode is marked by colour, weight and a
+   short accent underline. */
 .mode-switch {
   display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--chip-bg);
+  align-items: center;
   flex: none;
+  gap: 20px;
 }
 
 .mode {
+  padding: 6px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
   background: none;
-  border: none;
-  height: calc(var(--control-h) - 6px);
-  padding: 0 var(--sp-3);
+  color: var(--text-secondary);
   font: inherit;
-  font-size: 12px;
-  color: var(--text-muted);
-  cursor: pointer;
-  border-radius: calc(var(--radius) - 2px);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
   white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease;
+}
+
+.mode:hover:not(.active) {
+  color: var(--text);
 }
 
 .mode.active {
-  background: var(--surface);
-  color: var(--text);
+  border-bottom-color: var(--accent);
+  color: var(--mode-active-fg);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
 }
 
-.spacer {
-  flex: 1;
-}
-
-/* Shared source-panel pieces, also used by BatchPanel. */
-.slot {
+.actions-zone {
   display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
   min-width: 0;
 }
 
-.slot-label {
-  font-size: 11px;
-  font-weight: 650;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-muted);
-}
-
-.slot-hint {
-  margin: 0;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.chip-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-}
-
-.chip {
+.read-only {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-1);
-  max-width: 260px;
-  height: var(--control-h-sm);
-  background: var(--chip-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  padding: 0 var(--sp-1) 0 var(--sp-2);
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-muted);
   font-size: 12px;
-}
-
-.chip-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.chip-remove {
-  background: none;
-  border: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  font-size: 14px;
-  line-height: 1;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-}
-
-.chip-remove:hover:not(:disabled) {
-  color: var(--danger);
-}
-
-.banner {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-2) var(--sp-4);
-  font-size: 13px;
-  border-bottom: 1px solid var(--border-subtle);
+.lock-icon {
   flex: none;
 }
 
-.banner-text {
-  flex: 1;
-  min-width: 0;
+@media (max-width: 980px) {
+  .read-only-text {
+    display: none;
+  }
 }
 
-.banner.error {
-  background: var(--badge-low-bg);
-  color: var(--badge-low-fg);
-}
-
-.banner.notice {
-  color: var(--text-muted);
-}
-
-.banner.success {
-  background: var(--badge-newest-bg);
-  color: var(--badge-newest-fg);
-}
-
-.banner .path {
-  font-family: Consolas, 'Cascadia Mono', monospace;
-  font-size: 12px;
-  word-break: break-all;
-}
-
-.banner-close {
-  background: none;
-  border: none;
-  color: inherit;
-  cursor: pointer;
-  font-size: 16px;
-  line-height: 1;
-  padding: 0 var(--sp-1);
-  opacity: 0.75;
-}
-
-.banner-close:hover {
-  opacity: 1;
+@media (prefers-reduced-motion: reduce) {
+  .mode {
+    transition: none;
+  }
 }
 
 /* Row 3: the results toolbar. Sits outside the scrolling list, so it stays put
    while results scroll, and takes no vertical space before a scan finishes. */
 .toolbar-row {
   flex: none;
-  padding: var(--sp-2) var(--sp-4);
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--surface);
+  margin: 10px 20px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  background: var(--panel-bg);
 }
 
 .results {
@@ -753,7 +717,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: var(--sp-3) var(--sp-4) var(--sp-4);
+  padding: var(--sp-3) 20px var(--sp-4);
 }
 
 .list-area {

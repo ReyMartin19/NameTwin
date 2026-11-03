@@ -12,6 +12,10 @@ dist
 dist-ssr
 *.local
 
+# Playwright run artifacts (screenshots live in shots/)
+test-results
+playwright-report
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

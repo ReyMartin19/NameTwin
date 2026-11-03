@@ -1,257 +1,583 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { lastSegment } from '../lib/format'
+import type { AppMode } from '../types'
 
-const props = defineProps<{
-  /** Phase text shown next to the button while a scan runs. */
-  scanning: boolean
-  /** e.g. "Scanning main folder…" */
-  progressText: string
-  /** Files seen / folders visited, or empty. */
-  progressCounts: string
-  /** Label for the single primary button, e.g. "Scan" or "Check batch". */
-  primaryLabel: string
-  /** Whether the primary action is currently allowed. */
-  canStart: boolean
-  fuzzy: boolean
-  noiseWordCount: number
-  busy: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    mode: AppMode
+    /** Directories scanned in duplicate mode. */
+    folders?: string[]
+    /** The cleaned folder the batch check compares against. */
+    mainFolder?: string | null
+    /** New batch folders in batch mode. */
+    batchFolders?: string[]
+    /** Phase text shown while a scan runs. */
+    scanning: boolean
+    /** e.g. "Scanning main folder…" */
+    progressText: string
+    /** Files seen / folders visited, or empty. */
+    progressCounts: string
+    /** Label for the single primary button, e.g. "Scan" or "Check batch". */
+    primaryLabel: string
+    /** Whether the primary action is currently allowed. */
+    canStart: boolean
+    fuzzy: boolean
+    noiseWordCount: number
+    busy: boolean
+  }>(),
+  {
+    folders: () => [],
+    mainFolder: null,
+    batchFolders: () => [],
+  },
+)
 
 const emit = defineEmits<{
-  (e: 'add'): void
+  (e: 'add-folder'): void
+  (e: 'remove-folder', path: string): void
+  (e: 'add-batch'): void
+  (e: 'remove-batch', path: string): void
+  (e: 'choose-main'): void
   (e: 'start'): void
   (e: 'cancel'): void
   (e: 'update:fuzzy', value: boolean): void
   (e: 'open-noise'): void
 }>()
 
-/** The fuzzy switch needs a real checkbox for keyboard and screen readers. */
-const fuzzyId = computed(() => 'fuzzy-toggle')
+const isBatch = computed(() => props.mode === 'batch')
+
+/** The ready line under the primary action, phrased for the active mode. */
+const readyText = computed(() => {
+  if (isBatch.value) {
+    const count = props.batchFolders.length
+    return `Ready · main + ${count} ${count === 1 ? 'batch folder' : 'batch folders'}`
+  }
+  const count = props.folders.length
+  return `Ready · ${count} ${count === 1 ? 'folder' : 'folders'} chosen`
+})
+
+/** Folder count shown as a compact icon + number beside the primary action. */
+const readyCount = computed(() =>
+  isBatch.value ? props.batchFolders.length + (props.mainFolder ? 1 : 0) : props.folders.length,
+)
+
+/** What is still missing when the primary action is disabled. */
+const missingHint = computed(() => {
+  if (isBatch.value) {
+    if (!props.mainFolder) return 'Choose a main folder to start'
+    if (props.batchFolders.length === 0) return 'Add a batch folder to start'
+    return 'Ready'
+  }
+  if (props.folders.length === 0) return 'Add a folder to start'
+  return 'Ready'
+})
+
+const fuzzyHint = computed(() =>
+  props.busy
+    ? 'Fuzzy matching is unavailable while a scan is running'
+    : 'Fuzzy matching also reports near-misses, such as extra words or small edits, not just exact names',
+)
 </script>
 
 <template>
-  <section class="sources" aria-label="Sources and matching options">
-    <div class="sources-top">
-      <!-- Mode-specific source slots go here. -->
-      <div class="slots">
-        <slot />
+  <section class="sources" :class="{ duplicates: !isBatch }" aria-label="Sources and matching options">
+    <div class="sources-left">
+      <div v-if="!isBatch" class="sources-area">
+        <span class="section-label">Folders to scan</span>
+        <div class="source-row">
+          <button type="button" class="source-btn" :disabled="busy" @click="emit('add-folder')">
+            + Add folder
+          </button>
+          <span v-for="folder in folders" :key="folder" class="chip" :title="folder">
+            <span class="chip-name">{{ lastSegment(folder) }}</span>
+            <button
+              type="button"
+              class="chip-remove"
+              :aria-label="`Remove ${lastSegment(folder)}`"
+              :disabled="busy"
+              @click="emit('remove-folder', folder)"
+            >
+              <svg
+                viewBox="0 0 12 12"
+                width="12"
+                height="12"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                aria-hidden="true"
+              >
+                <path d="M3 3l6 6M9 3l-6 6" />
+              </svg>
+            </button>
+          </span>
+        </div>
       </div>
 
-      <div class="primary-zone">
-        <p v-if="scanning" class="progress" role="status" aria-live="polite">
-          <span class="progress-bar" aria-hidden="true"><span class="progress-fill"></span></span>
-          <span class="progress-text">{{ progressText }}</span>
-          <span v-if="progressCounts" class="progress-counts">{{ progressCounts }}</span>
-        </p>
-        <button v-if="scanning" type="button" class="btn danger" @click="emit('cancel')">
-          Cancel
-        </button>
+      <div v-else class="batch-sources">
+        <div class="batch-col">
+          <span class="section-label">Main folder</span>
+          <div class="source-row">
+            <span v-if="mainFolder" class="chip no-remove" :title="mainFolder">
+              <span class="chip-name">{{ lastSegment(mainFolder) }}</span>
+            </span>
+            <span v-else class="main-empty">No main folder</span>
+            <button
+              type="button"
+              class="source-btn"
+              :disabled="busy"
+              @click="emit('choose-main')"
+            >
+              {{ mainFolder ? 'Change' : 'Choose main folder' }}
+            </button>
+          </div>
+        </div>
+
+        <div class="batch-divider" aria-hidden="true"></div>
+
+        <div class="batch-col">
+          <span class="section-label">New batch</span>
+          <div class="source-row">
+            <button type="button" class="source-btn" :disabled="busy" @click="emit('add-batch')">
+              + Add batch folder
+            </button>
+            <span v-for="folder in batchFolders" :key="folder" class="chip" :title="folder">
+              <span class="chip-name">{{ lastSegment(folder) }}</span>
+              <button
+                type="button"
+                class="chip-remove"
+                :aria-label="`Remove ${lastSegment(folder)}`"
+                :disabled="busy"
+                @click="emit('remove-batch', folder)"
+              >
+                <svg
+                  viewBox="0 0 12 12"
+                  width="12"
+                  height="12"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3 3l6 6M9 3l-6 6" />
+                </svg>
+              </button>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div class="matching-strip">
+        <span id="fuzzy-label" class="fuzzy-label">Fuzzy matching</span>
+        <span class="fuzzy-control">
+          <button
+            type="button"
+            class="switch"
+            role="switch"
+            :aria-checked="fuzzy"
+            aria-labelledby="fuzzy-label"
+            :disabled="busy"
+            @click="emit('update:fuzzy', !fuzzy)"
+          >
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+          </button>
+          <span class="fuzzy-info">
+            <button
+              type="button"
+              class="info-btn"
+              aria-label="About fuzzy matching"
+              aria-describedby="fuzzy-help"
+            >
+              ?
+            </button>
+            <span id="fuzzy-help" class="info-pop" role="tooltip">{{ fuzzyHint }}</span>
+          </span>
+        </span>
+        <span class="matching-divider" aria-hidden="true"></span>
         <button
-          v-else
           type="button"
-          class="btn primary"
-          :disabled="!canStart"
-          @click="emit('start')"
-        >
-          {{ primaryLabel }}
-        </button>
-      </div>
-    </div>
-
-    <div class="sources-foot">
-      <span class="foot-label">Matching</span>
-      <label
-        class="switch"
-        :for="fuzzyId"
-        :title="
-          busy
-            ? 'Fuzzy matching is unavailable while a scan is running'
-            : 'Fuzzy matching also reports near-misses, such as extra words or small edits, not just exact names'
-        "
-      >
-        <input
-          :id="fuzzyId"
-          type="checkbox"
-          :checked="fuzzy"
+          class="source-btn noise-btn"
           :disabled="busy"
-          @change="emit('update:fuzzy', ($event.target as HTMLInputElement).checked)"
-        />
-        <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-        <span class="switch-label">Fuzzy matching <span class="switch-sub">(find possible matches)</span></span>
-      </label>
-      <button
-        type="button"
-        class="btn small noise"
-        :disabled="busy"
-        title="Words stripped from file names before comparing them"
-        @click="emit('open-noise')"
-      >
-        Noise words
-        <span class="count-badge">{{ noiseWordCount }}</span>
-      </button>
+          title="Words stripped from file names before comparing them"
+          @click="emit('open-noise')"
+        >
+          Noise words
+          <span class="count-badge">{{ noiseWordCount }}</span>
+        </button>
+        <span class="spacer" aria-hidden="true"></span>
+
+        <div class="primary-zone">
+          <p v-if="scanning" class="status running" role="status" aria-live="polite">
+            <span class="status-phase">{{ progressText }}</span>
+            <span v-if="progressCounts" class="status-counts">{{ progressCounts }}</span>
+          </p>
+          <p v-else-if="canStart" class="status ready" :title="readyText" role="status" aria-live="polite">
+            <span class="status-folder" aria-hidden="true">
+              <svg
+                viewBox="0 0 16 16"
+                width="14"
+                height="14"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-linejoin="round"
+              >
+                <path d="M2 4.6A1.6 1.6 0 0 1 3.6 3h2.9l1.6 1.9h4.3A1.6 1.6 0 0 1 14 6.5v5.9A1.6 1.6 0 0 1 12.4 14H3.6A1.6 1.6 0 0 1 2 12.4z" />
+              </svg>
+            </span>
+            <span class="ready-count" aria-hidden="true">{{ readyCount }}</span>
+            <span class="sr-only">{{ readyText }}</span>
+          </p>
+          <p v-else class="status hint" role="status" aria-live="polite">
+            {{ missingHint }}
+          </p>
+
+          <button
+            v-if="scanning"
+            type="button"
+            class="primary-action cancel"
+            @click="emit('cancel')"
+          >
+            Cancel
+          </button>
+          <button
+            v-else
+            type="button"
+            class="primary-action"
+            :disabled="!canStart"
+            @click="emit('start')"
+          >
+            {{ primaryLabel }}
+          </button>
+        </div>
+      </div>
     </div>
   </section>
 </template>
 
 <style scoped>
 .sources {
-  background: var(--panel-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: var(--sp-3);
   display: flex;
   flex-direction: column;
-  gap: var(--sp-3);
+  align-items: stretch;
+  gap: 12px;
+  flex: none;
+  min-width: 0;
+  margin: 14px 20px 0;
+  padding: 16px 18px;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
 }
 
-.sources-top {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--sp-3);
+/* Matches the mockup's overall top-area height at desktop widths. The content
+   is shorter than this naturally, so the matching strip is anchored to the
+   bottom of the left column at those widths. */
+@media (min-width: 1024px) {
+  .sources {
+    min-height: 186px;
+  }
+
+  .sources-left {
+    justify-content: space-between;
+  }
+
+  .sources.duplicates {
+    min-height: 0;
+  }
+
+  .sources.duplicates .sources-left {
+    justify-content: flex-start;
+  }
 }
 
-.slots {
+.sources-left {
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-3);
-  align-items: flex-start;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.primary-zone {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  flex: none;
+/* Find duplicates keeps the same panel shape but with tighter vertical
+   rhythm: one source row does not need the batch panel's extra height. */
+.sources.duplicates {
+  margin: 10px 20px 0;
+  padding: 12px 16px;
+  gap: 12px;
 }
 
-.progress {
+.sources.duplicates .sources-left {
+  gap: 10px;
+}
+
+.sources.duplicates .matching-strip {
+  gap: 12px;
+  padding-top: 10px;
+}
+
+.sources.duplicates .primary-zone {
+  width: auto;
+  gap: 10px;
+}
+
+.sources.duplicates .primary-action {
+  width: 140px;
+  height: 38px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sources.duplicates .status {
+  max-width: 140px;
+}
+
+.sources-area,
+.batch-col {
   display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  margin: 0;
+  flex-direction: column;
+  gap: 8px;
   min-width: 0;
 }
 
-.progress-bar {
-  display: block;
-  width: 90px;
-  height: 4px;
-  border-radius: var(--radius-pill);
-  background: var(--chip-bg);
-  overflow: hidden;
-  flex: none;
-}
-
-.progress-fill {
-  display: block;
-  width: 35%;
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  animation: slide 1.1s ease-in-out infinite;
-}
-
-@keyframes slide {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(320%); }
-}
-
-.progress-text {
-  font-size: 12px;
+.section-label {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
   color: var(--text-muted);
-  white-space: nowrap;
 }
 
-.progress-counts {
-  font-size: 12px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.sources-foot {
+.source-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--sp-3);
-  padding-top: var(--sp-1);
+  gap: 8px;
+  min-width: 0;
 }
 
-.foot-label {
-  font-size: 11px;
-  font-weight: 650;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-muted);
+.batch-sources {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1px minmax(0, 1fr);
+  gap: 22px;
+  min-width: 0;
 }
 
-.switch {
+.batch-divider {
+  width: 1px;
+  background: var(--divider);
+}
+
+.chip {
   display: inline-flex;
   align-items: center;
-  gap: var(--sp-2);
+  gap: 6px;
+  height: 32px;
+  max-width: min(320px, 100%);
+  min-width: 0;
+  padding: 0 6px 0 11px;
+  border: 1px solid var(--control-border-strong);
+  border-radius: 8px;
+  background: var(--control-bg-alt);
+  color: var(--text);
   font-size: 13px;
+  font-weight: 500;
+}
+
+.chip.no-remove {
+  padding-right: 12px;
+}
+
+.chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
   cursor: pointer;
 }
 
-.switch input {
-  position: absolute;
-  opacity: 0;
-  width: 0;
-  height: 0;
+.chip-remove:hover:not(:disabled) {
+  background: var(--control-bg);
+  color: var(--text);
 }
 
-.switch-track {
+.chip-remove:active:not(:disabled) {
+  background: var(--control-border);
+}
+
+.chip-remove:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.main-empty {
   display: inline-flex;
   align-items: center;
-  width: 30px;
-  height: 17px;
-  padding: 2px;
-  border-radius: var(--radius-pill);
-  background: var(--chip-bg);
-  border: 1px solid var(--border);
-  transition: background 0.12s ease;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px dashed var(--control-border-strong);
+  border-radius: 8px;
+  color: var(--text-muted);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.source-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--control-border-soft);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.source-btn:hover:not(:disabled) {
+  border-color: var(--control-border-strong);
+  background: var(--control-bg);
+}
+
+.source-btn:active:not(:disabled) {
+  background: var(--control-bg-alt);
+}
+
+.source-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.matching-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
+}
+
+.matching-divider {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  background: var(--divider);
+}
+
+.spacer {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.fuzzy-label {
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* Switch and help share one compact capsule, so they read as a single
+   control and leave room for the noise-words button beside them. */
+.fuzzy-control {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  padding: 4px 5px 4px 4px;
+  border: 1px solid var(--control-border-soft);
+  border-radius: 999px;
+  background: var(--control-bg);
+}
+
+.fuzzy-info {
+  position: relative;
+  display: inline-flex;
   flex: none;
 }
 
-.switch-thumb {
-  width: 11px;
-  height: 11px;
+.info-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--control-border-soft);
   border-radius: 50%;
-  background: var(--text-muted);
-  transition: transform 0.12s ease, background 0.12s ease;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
 }
 
-.switch input:checked + .switch-track {
-  background: var(--accent);
-  border-color: var(--accent);
+.info-btn:hover,
+.info-btn:active {
+  border-color: var(--control-border-strong);
+  background: var(--control-bg);
+  color: var(--text);
 }
 
-.switch input:checked + .switch-track .switch-thumb {
-  transform: translateX(13px);
-  background: #fff;
+.info-pop {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: -8px;
+  z-index: 5;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 48px));
+  padding: 9px 11px;
+  border: 1px solid var(--control-border-strong);
+  border-radius: 8px;
+  background: var(--control-bg);
+  box-shadow: 0 8px 20px var(--toolbar-shadow);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(2px);
+  transition: opacity 0.12s ease, transform 0.12s ease, visibility 0.12s;
+  pointer-events: none;
 }
 
-.switch input:focus-visible + .switch-track {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
+.fuzzy-info:hover .info-pop,
+.fuzzy-info:focus-within .info-pop {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
 }
 
-.switch input:disabled ~ * {
-  opacity: 0.6;
-}
-
-.switch-label {
-  user-select: none;
-}
-
-.switch-sub {
-  color: var(--text-muted);
-}
-
-.noise {
-  gap: var(--sp-1);
+.noise-btn {
+  flex: none;
 }
 
 .count-badge {
@@ -259,24 +585,185 @@ const fuzzyId = computed(() => 'fuzzy-toggle')
   align-items: center;
   justify-content: center;
   min-width: 18px;
-  height: 16px;
-  padding: 0 5px;
-  border-radius: var(--radius-pill);
-  background: var(--chip-bg);
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 650;
+  height: 18px;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: var(--badge-bg);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .progress-fill {
-    animation: none;
-    width: 100%;
+.switch {
+  display: inline-flex;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.switch-track {
+  position: relative;
+  display: block;
+  width: 40px;
+  height: 22px;
+  border: 1px solid var(--switch-off-border);
+  border-radius: 11px;
+  background: var(--switch-off-bg);
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--switch-off-knob);
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.switch[aria-checked='true'] .switch-track {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.switch[aria-checked='true'] .switch-thumb {
+  transform: translateX(18px);
+  background: var(--switch-on-knob);
+}
+
+.switch:hover:not(:disabled) .switch-track {
+  filter: brightness(1.06);
+}
+
+.switch:active:not(:disabled) .switch-track {
+  filter: brightness(0.96);
+}
+
+.switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.primary-zone {
+  display: flex;
+  flex: none;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+  min-width: 0;
+  margin-left: auto;
+  text-align: right;
+}
+
+.primary-action {
+  width: 150px;
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.primary-action:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
+.primary-action:active:not(:disabled) {
+  border-color: var(--accent-active);
+  background: var(--accent-active);
+}
+
+.primary-action:disabled {
+  border-color: var(--primary-disabled-border);
+  background: var(--primary-disabled-bg);
+  color: var(--primary-disabled-fg);
+  cursor: not-allowed;
+}
+
+.status {
+  max-width: 170px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.status.hint {
+  color: var(--text-muted);
+}
+
+/* Ready state: just a folder glyph and the folder count. The full sentence is
+   kept for screen readers and as the hover title. */
+.status.ready {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-muted);
+}
+
+.status-folder {
+  display: inline-flex;
+  flex: none;
+}
+
+.ready-count {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-phase,
+.status-counts {
+  display: block;
+}
+
+.status-counts {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 900px) {
+  .sources {
+    gap: 12px;
   }
 
+  .sources-left {
+    gap: 10px;
+  }
+
+  .primary-action {
+    width: min(200px, 100%);
+  }
+
+  .sources.duplicates .primary-action {
+    width: min(160px, 100%);
+  }
+
+  .status {
+    max-width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
   .switch-track,
-  .switch-thumb {
+  .switch-thumb,
+  .primary-action,
+  .info-pop {
     transition: none;
   }
 }
