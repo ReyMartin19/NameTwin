@@ -37,11 +37,6 @@ const DEFAULT_NOISE_WORDS = [
   'updated', 'latest', 'new', 'old', 'file', 'form', 'employee', 'emp',
 ]
 
-const MODE_OPTIONS: { value: AppMode; label: string }[] = [
-  { value: 'duplicates', label: 'Duplicates' },
-  { value: 'batch', label: 'Batch' },
-]
-
 const mode = ref<AppMode>('duplicates')
 const folders = ref<string[]>([])
 /** The cleaned folder the batch check compares against, remembered between
@@ -54,6 +49,7 @@ const theme = ref<ThemeChoice>('light')
 const scanning = ref(false)
 const progress = ref<ScanProgress>({ filesSeen: 0, foldersVisited: 0, phase: 'main' })
 const result = ref<ScanResult | null>(null)
+let scannedFolders: string[] = []
 const error = ref('')
 const notice = ref('')
 
@@ -153,13 +149,40 @@ async function addFolders() {
 }
 
 function removeFolder(path: string) {
+  if (scanning.value || exporting.value) return
+  const wasScanned = scannedFolders.includes(path)
   folders.value = folders.value.filter((f) => f !== path)
+  if (!wasScanned || !result.value) return
+  if (folders.value.length === 0) {
+    resetDuplicateResults()
+    return
+  }
+  void startScan(true)
+}
+
+function resetDuplicateResults() {
+  result.value = null
+  scannedFolders = []
+  search.value = ''
+  typeFilter.value = 'all'
+  sortMode.value = 'name'
+  activeDuplicateTab.value = 'duplicate'
+  duplicateScroll.value = { duplicate: 0, possible: 0, unparsed: 0 }
+  progress.value = { filesSeen: 0, foldersVisited: 0, phase: 'main' }
+  exportedPath.value = ''
+  dismissError()
+  dismissNotice()
+}
+
+function clearDuplicateResults() {
+  if (scanning.value || exporting.value) return
+  resetDuplicateResults()
 }
 
 /* ---------- scanning ---------- */
 
-async function startScan() {
-  if (scanning.value) return
+async function startScan(preserveResults = false) {
+  if (scanning.value || exporting.value) return
   if (folders.value.length === 0) {
     showError('Add at least one folder before scanning.')
     return
@@ -170,13 +193,20 @@ async function startScan() {
   exportedPath.value = ''
   scanning.value = true
   progress.value = { filesSeen: 0, foldersVisited: 0, phase: 'main' }
-  result.value = null
+  const foldersToScan = [...folders.value]
+  if (!preserveResults) {
+    result.value = null
+    scannedFolders = []
+  }
 
   try {
-    const scan = await scanFolders(folders.value, noiseWords.value, fuzzy.value)
+    const scan = await scanFolders(foldersToScan, noiseWords.value, fuzzy.value)
     result.value = scan
+    scannedFolders = foldersToScan
     activeDuplicateTab.value = defaultDuplicateTab()
   } catch (e) {
+    result.value = null
+    scannedFolders = []
     showError(`Scan failed: ${e}`)
   } finally {
     scanning.value = false
@@ -233,30 +263,6 @@ const totalGroupCount = computed(
 )
 
 const filtered = computed(() => search.value.trim() !== '' || typeFilter.value !== 'all')
-
-/** Matches the chip shape ResultsToolbar expects. */
-interface StatSpec {
-  label: string
-  value: string
-  title?: string
-  muted?: boolean
-}
-
-/** The scan summary as separate chips rather than one long sentence, so each
- *  number can be read on its own. */
-const summaryStats = computed<StatSpec[]>(() => {
-  const r = result.value
-  if (!r) return []
-  return [
-    { label: 'files scanned', value: formatCount(r.totalFiles) },
-    {
-      label: 'skipped',
-      value: formatCount(r.skippedItems),
-      title: 'Unreadable items skipped',
-      muted: true,
-    },
-  ]
-})
 
 const duplicateTabs = computed(() => {
   const r = result.value
@@ -322,6 +328,7 @@ const filteredNote = computed(() =>
 )
 
 const canExport = computed(() => totalGroupCount.value > 0)
+const canClear = computed(() => result.value !== null)
 
 /** Phase wording shared with the batch check, so both modes read the same. */
 const scanProgressText = computed(() => 'Scanning folders…')
@@ -436,9 +443,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app">
-    <!-- Row 1: 52px header. The logo and mode switch share the left side; the
-         right-hand track holds the read-only note and theme control. -->
-    <header class="topbar">
+    <aside class="sidebar" aria-label="Primary sidebar">
       <div class="brand-zone">
         <span class="app-mark" aria-hidden="true">
           <svg
@@ -454,245 +459,368 @@ onBeforeUnmount(() => {
             <rect x="8" y="3.2" width="12.8" height="12.8" rx="3.2" />
           </svg>
         </span>
-        <h1 class="sr-only">NameTwin</h1>
+        <span class="brand-copy">
+          <strong>NameTwin</strong>
+          <small>File name checker</small>
+        </span>
       </div>
 
-      <div class="mode-zone">
+      <span class="sidebar-label">Workspace</span>
+      <nav class="mode-zone" aria-label="Main navigation">
         <div class="mode-switch" role="group" aria-label="Mode">
           <button
-            v-for="option in MODE_OPTIONS"
-            :key="option.value"
             type="button"
             class="mode"
-            :class="{ active: mode === option.value }"
-            :aria-pressed="mode === option.value"
-            @click="onModeChange(option.value)"
+            :class="{ active: mode === 'duplicates' }"
+            :aria-pressed="mode === 'duplicates'"
+            @click="onModeChange('duplicates')"
           >
-            {{ option.label }}
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="5.5" y="2.5" width="8" height="9" rx="1.5" />
+              <path d="M3 5.5v7A1.5 1.5 0 0 0 4.5 14h6" />
+            </svg>
+            <span>Duplicates</span>
+            <span v-if="mode === 'duplicates'" class="active-dot" aria-hidden="true"></span>
+          </button>
+          <button
+            type="button"
+            class="mode"
+            :class="{ active: mode === 'batch' }"
+            :aria-pressed="mode === 'batch'"
+            @click="onModeChange('batch')"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="2.5" y="3" width="11" height="10" rx="1.5" />
+              <path d="M2.5 6h11" />
+            </svg>
+            <span>Batch</span>
+            <span v-if="mode === 'batch'" class="active-dot" aria-hidden="true"></span>
           </button>
         </div>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <p class="privacy-note">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="4" y="7" width="8" height="6.5" rx="1.2" />
+            <path d="M5.7 7V5a2.3 2.3 0 0 1 4.6 0v2" />
+          </svg>
+          Your files stay unchanged
+        </p>
+        <div class="theme-control">
+          <span class="appearance-label">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M12.8 9.5A5.7 5.7 0 0 1 6.5 3.2a5.8 5.8 0 1 0 6.3 6.3Z" />
+            </svg>
+            Appearance
+          </span>
+          <span class="theme-choice">{{ theme === 'dark' ? 'Dark' : 'Light' }}</span>
+          <ThemeButton :theme="theme" @change="onThemeChange" />
+        </div>
       </div>
+    </aside>
 
-      <div class="actions-zone">
-        <ThemeButton :theme="theme" @change="onThemeChange" />
-      </div>
-    </header>
+    <div class="workspace">
+      <section class="duplicate-view" v-show="mode === 'duplicates'">
+          <header class="page-heading">
+            <h1>Duplicates</h1>
+            <p>Find files that share the same name across your folders.</p>
+          </header>
 
-    <!-- Row 2: one Sources panel, in the same position in both modes. -->
-    <template v-if="mode === 'duplicates'">
-      <SourcesPanel
-        mode="duplicates"
-        :folders="folders"
-        :scanning="scanning"
-        :progress-text="scanProgressText"
-        :progress-counts="scanProgressCounts"
-        primary-label="Scan"
-        :can-start="folders.length > 0"
-        :fuzzy="fuzzy"
-        :noise-word-count="noiseWords.length"
-        :busy="scanning"
-        @add-folder="addFolders"
-        @remove-folder="removeFolder"
-        @start="startScan"
-        @cancel="cancel"
-        @update:fuzzy="fuzzy = $event"
-        @open-noise="noiseDialogOpen = true"
-      />
+          <SourcesPanel
+            mode="duplicates"
+            :folders="folders"
+            :scanning="scanning"
+            :progress-text="scanProgressText"
+            :progress-counts="scanProgressCounts"
+            :primary-label="result ? 'Scan again' : 'Scan'"
+            :can-start="folders.length > 0 && !exporting"
+            :fuzzy="fuzzy"
+            :noise-word-count="noiseWords.length"
+            :busy="scanning || exporting"
+            @add-folder="addFolders"
+            @remove-folder="removeFolder"
+            @start="startScan"
+            @cancel="cancel"
+            @update:fuzzy="fuzzy = $event"
+            @open-noise="noiseDialogOpen = true"
+          />
 
-      <BannerStack
-        :error="error"
-        :notice="notice"
-        :exported-path="exportedPath"
-        @dismiss-error="dismissError"
-        @dismiss-notice="dismissNotice"
-        @clear-export="exportedPath = ''"
-        @reveal="onReveal"
-      />
-      <!-- Row 3: results toolbar, only once a scan has produced results. -->
-      <div v-if="result" class="toolbar-row">
-        <ResultsToolbar
-          :tabs="duplicateTabs"
-          :active-tab="activeDuplicateTab"
-          :stats="summaryStats"
-          :search="search"
-          :type-filter="typeFilter"
-          :sort-mode="sortMode"
-          :show-only-newer-control="false"
-          :show-only-newer="false"
-          :can-export="canExport"
-          :exporting="exporting"
-          :busy="scanning"
-          :filtered-note="filteredNote"
-          @update:search="search = $event"
-          @update:type-filter="typeFilter = $event"
-          @update:sort-mode="sortMode = $event"
-          @update:active-tab="activeDuplicateTab = $event"
-          @export="exportResults"
-        />
-      </div>
+          <BannerStack
+            :error="error"
+            :notice="notice"
+            :exported-path="exportedPath"
+            @dismiss-error="dismissError"
+            @dismiss-notice="dismissNotice"
+            @clear-export="exportedPath = ''"
+            @reveal="onReveal"
+          />
 
-      <main class="results">
-        <p v-if="!result" class="empty-state">Add a folder and press Scan</p>
+          <section class="duplicate-results" aria-label="Results">
+            <header class="results-heading">
+              <h2>Results</h2>
+              <div class="results-meta">
+                <div v-if="result" class="scan-summary">
+                  <span class="scan-complete" aria-label="Scan complete">✓</span>
+                  <span><strong>{{ formatCount(result.totalFiles) }}</strong> files scanned</span>
+                  <span class="summary-separator" aria-hidden="true">·</span>
+                  <span>{{ formatCount(result.skippedItems) }} skipped</span>
+                  <span class="summary-info" title="Unreadable items skipped" aria-label="Unreadable items skipped">ⓘ</span>
+                </div>
+                <button
+                  v-if="canClear"
+                  type="button"
+                  class="btn small"
+                  :disabled="scanning || exporting"
+                  title="Clear results"
+                  aria-label="Clear results"
+                  @click="clearDuplicateResults"
+                >
+                  Clear
+                </button>
+              </div>
+            </header>
 
-        <template v-else>
-          <div class="list-area">
-            <p v-if="activeDuplicateTab === 'duplicate' && totalGroupCount === 0" class="empty-state">
-              No duplicates found
-            </p>
-            <p
-              v-else-if="activeDuplicateTab === 'duplicate' && totalGroupCount > 0 && exactGroups.length === 0"
-              class="empty-state"
-            >
-              No duplicate groups match the current filters.
-            </p>
-            <GroupList
-              v-else-if="activeDuplicateTab === 'duplicate' && totalGroupCount > 0 && exactGroups.length > 0"
-              :key="activeDuplicateTab"
-              section="exact"
-              :exact-groups="exactGroups"
-              :possible-groups="[]"
-              :busy="scanning"
-              :scroll-top="duplicateScroll[activeDuplicateTab] || 0"
-              @update:scroll-top="duplicateScroll[activeDuplicateTab] = $event"
-              @open="onOpen"
-              @reveal="onReveal"
-              @copied="onCopied"
-              @copy-failed="onCopyFailed"
-            />
+            <div v-if="!result" class="empty-results">
+              <span class="empty-results-icon" aria-hidden="true">
+                <svg viewBox="0 0 40 40" fill="none">
+                  <path d="M7 12.5a2 2 0 0 1 2-2h8l3 3.5h11a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z" />
+                  <circle cx="23.5" cy="23.5" r="5.5" />
+                  <path d="m27.5 27.5 4 4" />
+                </svg>
+              </span>
+              <h3>Ready when you are</h3>
+              <p>Add a folder and press Scan to find files that share a name.</p>
+            </div>
 
-            <p
-              v-else-if="activeDuplicateTab === 'possible' && possibleGroups.length === 0"
-              class="empty-state"
-            >
-              No possible groups. Turn on fuzzy matching and scan again to look for near-matches.
-            </p>
-            <GroupList
-              v-else-if="activeDuplicateTab === 'possible' && possibleGroups.length > 0"
-              :key="activeDuplicateTab"
-              section="possible"
-              :exact-groups="[]"
-              :possible-groups="possibleGroups"
-              :busy="scanning"
-              :scroll-top="duplicateScroll[activeDuplicateTab] || 0"
-              @update:scroll-top="duplicateScroll[activeDuplicateTab] = $event"
-              @open="onOpen"
-              @reveal="onReveal"
-              @copied="onCopied"
-              @copy-failed="onCopyFailed"
-            />
+            <template v-else>
+              <ResultsToolbar
+                :tabs="duplicateTabs"
+                :active-tab="activeDuplicateTab"
+                :stats="[]"
+                :search="search"
+                :type-filter="typeFilter"
+                :sort-mode="sortMode"
+                :show-only-newer-control="false"
+                :show-only-newer="false"
+                :can-export="canExport"
+                :exporting="exporting"
+                :busy="scanning"
+                :filtered-note="filteredNote"
+                @update:search="search = $event"
+                @update:type-filter="typeFilter = $event"
+                @update:sort-mode="sortMode = $event"
+                @update:active-tab="activeDuplicateTab = $event"
+                @export="exportResults"
+              />
 
-            <p v-else-if="activeDuplicateTab === 'unparsed' && unparsedFiles.length === 0" class="empty-state">
-              No unparsed names found.
-            </p>
-            <UnparsedList
-              v-else-if="activeDuplicateTab === 'unparsed' && unparsedFiles.length > 0"
-              :files="unparsedFiles"
-              class="unparsed-area"
-            />
-          </div>
-        </template>
-      </main>
-    </template>
+              <main class="results">
+                <p v-if="activeDuplicateTab === 'duplicate' && totalGroupCount === 0" class="empty-state">
+                  No duplicates found
+                </p>
+                <p
+                  v-else-if="activeDuplicateTab === 'duplicate' && totalGroupCount > 0 && exactGroups.length === 0"
+                  class="empty-state"
+                >
+                  No duplicate groups match the current filters.
+                </p>
+                <GroupList
+                  v-else-if="activeDuplicateTab === 'duplicate' && totalGroupCount > 0 && exactGroups.length > 0"
+                  :key="activeDuplicateTab"
+                  section="exact"
+                  :exact-groups="exactGroups"
+                  :possible-groups="[]"
+                  :busy="scanning"
+                  :scroll-top="duplicateScroll[activeDuplicateTab] || 0"
+                  @update:scroll-top="duplicateScroll[activeDuplicateTab] = $event"
+                  @open="onOpen"
+                  @reveal="onReveal"
+                  @copied="onCopied"
+                  @copy-failed="onCopyFailed"
+                />
 
-    <BatchPanel
-      v-else
-      :main-folder="mainFolder"
-      :noise-words="noiseWords"
-      :fuzzy="fuzzy"
-      :progress="progress"
-      @update:main-folder="mainFolder = $event"
-      @update:fuzzy="fuzzy = $event"
-      @open-noise="noiseDialogOpen = true"
-      @error="showError"
-      @notice="onNotice"
-      @exported="exportedPath = $event"
-      @open="onOpen"
-      @reveal="onReveal"
-      @copied="onCopied"
-      @copy-failed="onCopyFailed"
-    >
-      <template #banners>
-        <BannerStack
-          :error="error"
-          :notice="notice"
-          :exported-path="exportedPath"
-          @dismiss-error="dismissError"
-          @dismiss-notice="dismissNotice"
-          @clear-export="exportedPath = ''"
+                <p
+                  v-else-if="activeDuplicateTab === 'possible' && possibleGroups.length === 0"
+                  class="empty-state"
+                >
+                  No possible groups. Turn on fuzzy matching and scan again to look for near-matches.
+                </p>
+                <GroupList
+                  v-else-if="activeDuplicateTab === 'possible' && possibleGroups.length > 0"
+                  :key="activeDuplicateTab"
+                  section="possible"
+                  :exact-groups="[]"
+                  :possible-groups="possibleGroups"
+                  :busy="scanning"
+                  :scroll-top="duplicateScroll[activeDuplicateTab] || 0"
+                  @update:scroll-top="duplicateScroll[activeDuplicateTab] = $event"
+                  @open="onOpen"
+                  @reveal="onReveal"
+                  @copied="onCopied"
+                  @copy-failed="onCopyFailed"
+                />
+
+                <p v-else-if="activeDuplicateTab === 'unparsed' && unparsedFiles.length === 0" class="empty-state">
+                  No unparsed names found.
+                </p>
+                <UnparsedList
+                  v-else-if="activeDuplicateTab === 'unparsed' && unparsedFiles.length > 0"
+                  :files="unparsedFiles"
+                  class="unparsed-area"
+                />
+              </main>
+            </template>
+          </section>
+      </section>
+
+      <section class="batch-view" v-show="mode === 'batch'">
+        <header class="page-heading">
+          <h1>Batch</h1>
+          <p>Compare new folders against a main folder.</p>
+        </header>
+
+        <BatchPanel
+          :main-folder="mainFolder"
+          :noise-words="noiseWords"
+          :fuzzy="fuzzy"
+          :progress="progress"
+          @update:main-folder="mainFolder = $event"
+          @update:fuzzy="fuzzy = $event"
+          @open-noise="noiseDialogOpen = true"
+          @error="showError"
+          @notice="onNotice"
+          @exported="exportedPath = $event"
+          @open="onOpen"
           @reveal="onReveal"
-        />
-      </template>
-    </BatchPanel>
+          @copied="onCopied"
+          @copy-failed="onCopyFailed"
+        >
+          <template #banners>
+            <BannerStack
+              :error="error"
+              :notice="notice"
+              :exported-path="exportedPath"
+              @dismiss-error="dismissError"
+              @dismiss-notice="dismissNotice"
+              @clear-export="exportedPath = ''"
+              @reveal="onReveal"
+            />
+          </template>
+        </BatchPanel>
+      </section>
 
-    <NoiseWordsDialog
-      :open="noiseDialogOpen"
-      :words="noiseWords"
-      :defaults="DEFAULT_NOISE_WORDS"
-      @close="noiseDialogOpen = false"
-      @save="noiseWords = $event; noiseDialogOpen = false"
-    />
+      <NoiseWordsDialog
+        :open="noiseDialogOpen"
+        :words="noiseWords"
+        :defaults="DEFAULT_NOISE_WORDS"
+        @close="noiseDialogOpen = false"
+        @save="noiseWords = $event; noiseDialogOpen = false"
+      />
 
-    <footer class="app-foot">
-      <span class="foot-note" aria-hidden="true"></span>
-    </footer>
+      <footer class="app-foot">
+        <span class="foot-note" aria-hidden="true"></span>
+      </footer>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .app {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
   height: 100vh;
   overflow: hidden;
+  background: var(--page-bg);
 }
 
-/* Row 1: fixed 52px header. The logo and the mode switch sit together on the
-   left; the right-hand track holds the read-only note and theme control. */
-.topbar {
-  display: grid;
-  grid-template-columns: auto auto minmax(0, 1fr);
-  align-items: center;
-  column-gap: 22px;
-  flex: none;
-  height: 52px;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--panel-border);
-  background: var(--page-bg);
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 18px 14px 18px;
+  border-right: 1px solid var(--panel-border);
+  background: var(--panel-bg);
+}
+
+.workspace {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .brand-zone {
   display: flex;
   align-items: center;
+  gap: 10px;
   min-width: 0;
+  padding: 0 3px;
+}
+
+.brand-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.brand-copy strong {
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.brand-copy small {
+  color: var(--text-muted);
+  font-size: 11px;
 }
 
 .app-mark {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
   color: var(--accent);
+}
+
+.app-mark {
+  background: var(--accent);
+  color: #fff;
+}
+
+.sidebar-label {
+  margin: 38px 9px 10px;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
 }
 
 .mode-zone {
   display: flex;
-  justify-content: flex-start;
   min-width: 0;
 }
 
-/* Plain text tabs: no background container, so the two modes read as simple
-   links beside the logo. The active mode is marked by colour, weight and a
-   short accent underline. */
 .mode-switch {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  gap: 20px;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 3px;
 }
 
 .mode {
-  padding: 6px 0;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
   background: none;
   color: var(--text-secondary);
   font: inherit;
@@ -701,45 +829,114 @@ onBeforeUnmount(() => {
   line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
-  transition: color 0.12s ease, border-color 0.12s ease;
+  transition: color 0.12s ease, background 0.12s ease;
+}
+
+.mode svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .mode:hover:not(.active) {
+  background: var(--surface-hover);
   color: var(--text);
 }
 
 .mode.active {
-  border-bottom-color: var(--accent);
+  border-color: var(--panel-border);
+  background: var(--mode-active-bg);
   color: var(--mode-active-fg);
   font-weight: 600;
 }
 
-.actions-zone {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 16px;
-  min-width: 0;
+.active-dot {
+  width: 5px;
+  height: 5px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: currentColor;
 }
 
-.read-only {
+.sidebar-bottom {
+  margin-top: auto;
+}
+
+.privacy-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 6px 14px;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.privacy-note svg,
+.appearance-label svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.theme-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 38px;
+  padding: 5px 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.appearance-label {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
-  color: var(--text-muted);
-  font-size: 12px;
   white-space: nowrap;
 }
 
-.lock-icon {
-  flex: none;
+.theme-choice {
+  margin-left: auto;
+  color: var(--text);
+  font-weight: 600;
 }
 
-@media (max-width: 980px) {
-  .read-only-text {
-    display: none;
-  }
+.theme-control :deep(.theme-switch) {
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.theme-control :deep(.switch-track) {
+  display: none;
+}
+
+.theme-control :deep(.theme-switch)::after {
+  width: 6px;
+  height: 6px;
+  border-right: 1px solid var(--text-muted);
+  border-bottom: 1px solid var(--text-muted);
+  content: '';
+  transform: rotate(45deg) translateY(-2px);
+}
+
+.theme-control :deep(.switch-thumb) {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -748,15 +945,153 @@ onBeforeUnmount(() => {
   }
 }
 
-/* Row 3: the results toolbar. Sits outside the scrolling list, so it stays put
-   while results scroll, and takes no vertical space before a scan finishes. */
-.toolbar-row {
+.duplicate-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 22px 30px 18px;
+}
+
+.batch-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 22px 30px 18px;
+}
+
+.page-heading {
   flex: none;
-  margin: 10px 20px 0;
-  padding: 10px 14px;
+}
+
+.page-heading h1 {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+
+.page-heading p {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.duplicate-results {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: 16px;
+}
+
+.results-heading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 24px;
+  margin-bottom: 8px;
+}
+
+.results-heading h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.results-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-width: 0;
+}
+
+.scan-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.scan-summary strong {
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.scan-complete {
+  color: var(--badge-newest-fg);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.summary-separator,
+.summary-info {
+  color: var(--text-muted);
+}
+
+.summary-info {
+  font-size: 12px;
+}
+
+.empty-results {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 28px;
   border: 1px solid var(--panel-border);
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--panel-bg);
+  text-align: center;
+}
+
+.empty-results-icon {
+  display: grid;
+  flex: none;
+  width: 92px;
+  height: 92px;
+  place-items: center;
+  margin-bottom: 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: 24px;
+  background: var(--surface-hover);
+  color: var(--accent);
+}
+
+.empty-results-icon svg {
+  width: 60px;
+  height: 60px;
+  padding: 12px;
+  border-radius: 15px;
+  background: var(--mode-active-bg);
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.empty-results h3 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 650;
+}
+
+.empty-results p {
+  margin: 5px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
 }
 
 .results {
@@ -764,14 +1099,7 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: var(--sp-3) 20px var(--sp-4);
-}
-
-.list-area {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
+  padding: 12px 0 0;
 }
 
 .unparsed-area {
@@ -786,7 +1114,6 @@ onBeforeUnmount(() => {
   text-align: center;
 }
 
-/* Row 4: a thin status line carrying the read-only note. */
 .app-foot {
   flex: none;
   display: flex;
@@ -794,6 +1121,49 @@ onBeforeUnmount(() => {
   padding: var(--sp-1) var(--sp-4);
   border-top: 1px solid var(--border-subtle);
   background: var(--surface);
+}
+
+.app-foot {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .app {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+
+  .sidebar {
+    align-items: center;
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+
+  .brand-copy,
+  .sidebar-label,
+  .mode span:not(.active-dot),
+  .privacy-note,
+  .appearance-label,
+  .theme-choice {
+    display: none;
+  }
+
+  .mode {
+    justify-content: center;
+    padding: 8px;
+  }
+
+  .active-dot {
+    display: none;
+  }
+
+  .theme-control {
+    padding: 4px;
+  }
+
+  .duplicate-view,
+  .batch-view {
+    padding: 18px 16px 14px;
+  }
 }
 
 .foot-note {

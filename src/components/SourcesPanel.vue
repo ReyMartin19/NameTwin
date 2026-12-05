@@ -81,10 +81,18 @@ const fuzzyHint = computed(() =>
 </script>
 
 <template>
-  <section class="sources" :class="{ duplicates: !isBatch }" aria-label="Sources and matching options">
+  <section
+    class="sources"
+    :class="{ duplicates: !isBatch, 'batch-source': isBatch }"
+    aria-label="Sources and matching options"
+  >
     <div class="sources-left">
       <div v-if="!isBatch" class="sources-area">
-        <span class="section-label">Folders to scan</span>
+        <div class="duplicate-source-heading">
+          <div class="duplicate-source-label">
+            <span>Folders to scan</span>
+          </div>
+        </div>
         <div class="source-row">
           <button type="button" class="source-btn" :disabled="busy" @click="emit('add-folder')">
             + Add folder
@@ -203,6 +211,9 @@ const fuzzyHint = computed(() =>
           title="Words stripped from file names before comparing them"
           @click="emit('open-noise')"
         >
+          <svg class="noise-icon" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 3h12l-4.7 5.2v4.3l-2.6 1V8.2z" />
+          </svg>
           Noise words
           <span class="count-badge">{{ noiseWordCount }}</span>
         </button>
@@ -213,7 +224,7 @@ const fuzzyHint = computed(() =>
             <span class="status-phase">{{ progressText }}</span>
             <span v-if="progressCounts" class="status-counts">{{ progressCounts }}</span>
           </p>
-          <p v-else-if="canStart" class="status ready" :title="readyText" role="status" aria-live="polite">
+          <p v-else-if="canStart && isBatch" class="status ready" :title="readyText" role="status" aria-live="polite">
             <span class="status-folder" aria-hidden="true">
               <svg
                 viewBox="0 0 16 16"
@@ -230,7 +241,7 @@ const fuzzyHint = computed(() =>
             <span class="ready-count" aria-hidden="true">{{ readyCount }}</span>
             <span class="sr-only">{{ readyText }}</span>
           </p>
-          <p v-else class="status hint" role="status" aria-live="polite">
+          <p v-else-if="!canStart" class="status hint" role="status" aria-live="polite">
             {{ missingHint }}
           </p>
 
@@ -249,6 +260,10 @@ const fuzzyHint = computed(() =>
             :disabled="!canStart"
             @click="emit('start')"
           >
+            <svg v-if="!isBatch" viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M2.5 5.2V2.8h2.4M11.1 2.8h2.4v2.4M13.5 10.8v2.4h-2.4M4.9 13.2H2.5v-2.4" />
+              <path d="M5.2 8h5.6" />
+            </svg>
             {{ primaryLabel }}
           </button>
         </div>
@@ -272,8 +287,7 @@ const fuzzyHint = computed(() =>
   border-radius: 14px;
 }
 
-/* Keep the batch panel compact instead of stretching the source rows to a tall
-   empty container. Duplicate mode already overrides this to a tighter layout. */
+/* Keep the source panels content-sized on wide layouts. */
 @media (min-width: 1024px) {
   .sources {
    min-height: 0;
@@ -296,21 +310,41 @@ const fuzzyHint = computed(() =>
   gap: 8px;
 }
 
-/* Find duplicates keeps the same panel shape but with tighter vertical
-   rhythm: one source row does not need the batch panel's extra height. */
+/* Keep both modes aligned while preserving their mode-specific source layouts. */
 .sources.duplicates {
-  margin: 8px 20px 0;
-  padding: 10px 16px;
-  gap: 8px;
+  margin: 16px 0 0;
+  padding: 0;
+  gap: 0;
+}
+
+.sources.batch-source {
+  margin: 16px 0 0;
+  padding: 0;
+  gap: 0;
 }
 
 .sources.duplicates .sources-left {
-  gap: 8px;
+  flex: none;
+  gap: 0;
+  padding: 8px 14px 9px;
+}
+
+.sources.batch-source .sources-left {
+  flex: none;
+  gap: 0;
+  padding: 8px 14px 9px;
 }
 
 .sources.duplicates .matching-strip {
-  gap: 8px;
-  padding-top: 6px;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 0;
+}
+
+.sources.batch-source .matching-strip {
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 0;
 }
 
 .sources.duplicates .primary-zone {
@@ -328,6 +362,103 @@ const fuzzyHint = computed(() =>
 
 .sources.duplicates .status {
   max-width: 140px;
+}
+
+.duplicate-source-heading {
+  display: flex;
+  align-items: center;
+}
+
+.duplicate-source-label {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.noise-icon {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sources.duplicates .sources-area {
+  gap: 8px;
+  padding-bottom: 8px;
+}
+
+.sources.duplicates .source-row {
+  min-height: 18px;
+}
+
+.sources.duplicates .source-btn {
+  height: 32px;
+  border-color: var(--control-border);
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+.sources.batch-source .batch-sources {
+  min-height: 66px;
+}
+
+.sources.batch-source .batch-col {
+  gap: 8px;
+}
+
+.sources.batch-source .source-btn {
+  height: 32px;
+}
+
+.sources .noise-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  border-color: var(--control-border);
+  border-radius: 7px;
+  font-size: 12px;
+}
+
+.noise-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.sources.duplicates .primary-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: auto;
+  min-width: 106px;
+  height: 38px;
+  padding: 0 13px;
+  border-radius: 8px;
+}
+
+.sources.duplicates .primary-action svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sources.duplicates .primary-zone {
+  gap: 12px;
+}
+
+.sources.duplicates .status.hint {
+  max-width: none;
+  font-size: 11px;
 }
 
 .sources-area,

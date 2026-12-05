@@ -48,8 +48,9 @@ if (props.section === 'all' || props.section === 'exact') {
     rows.push({
       kind: 'header',
       id: 'header-exact',
-      title: 'Duplicate names',
+      title: 'Duplicate groups',
       count: props.exactGroups.length,
+      hint: 'Names that appear more than once after cleaning.',
     })
     for (const group of props.exactGroups) {
       rows.push({ kind: 'group', id: `exact-${group.key}`, group, section: 'exact' })
@@ -138,8 +139,10 @@ watch(
     <div v-if="usePlainRendering" class="stack">
       <template v-for="item in items" :key="item.id">
         <div v-if="item.kind === 'header'" class="section">
-          <h2 class="section-title">{{ item.title }}</h2>
-          <span class="section-count">{{ formatCount(item.count) }}</span>
+          <div class="section-heading">
+            <h2 class="section-title">{{ item.title }}</h2>
+            <span v-if="item.title !== 'Duplicate groups'" class="section-count">{{ formatCount(item.count) }}</span>
+          </div>
           <p v-if="item.hint" class="section-hint">{{ item.hint }}</p>
         </div>
         <GroupCard
@@ -173,8 +176,10 @@ watch(
         >
           <div :class="{ 'card-wrap': item.kind === 'group' }">
             <div v-if="item.kind === 'header'" class="section">
-              <h2 class="section-title">{{ item.title }}</h2>
-              <span class="section-count">{{ formatCount(item.count) }}</span>
+              <div class="section-heading">
+                <h2 class="section-title">{{ item.title }}</h2>
+                <span v-if="item.title !== 'Duplicate groups'" class="section-count">{{ formatCount(item.count) }}</span>
+              </div>
               <p v-if="item.hint" class="section-hint">{{ item.hint }}</p>
             </div>
             <GroupCard
@@ -229,34 +234,37 @@ watch(
 }
 
 .section {
-  padding: 4px 2px 10px;
+  padding: 2px 0 8px;
+}
+
+.section-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
 }
 
 /* Headings and descriptions wrap freely at any window width: no fixed height,
    no single line, no ellipsis and nothing hidden. They must stay unconstrained
    so the text is fully readable rather than truncated. */
 .section-title {
-  display: inline;
   margin: 0;
-  font-size: 13px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-muted);
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
   height: auto;
   white-space: normal;
   overflow: visible;
 }
 
 .section-count {
-  margin-left: 8px;
   font-size: 12px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
 
 .section-hint {
-  margin: 6px 0 0;
-  font-size: 12px;
+  margin: 0;
+  font-size: 11px;
   color: var(--text-muted);
   max-width: 70ch;
   height: auto;

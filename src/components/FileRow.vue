@@ -35,6 +35,8 @@ const isBatch = computed(() => props.file.source === 'batch')
 const folderHint = computed(() => truncateMiddle(displayPath(props.file.folder), 64))
 
 const relativeHint = computed(() => formatRelative(props.file.modifiedIso))
+const kindLabel = computed(() => (props.file.kind === 'excel' ? 'Excel' : 'Word'))
+const sourceLabel = computed(() => (props.file.source === 'batch' ? 'Batch' : 'Main'))
 
 const badgeLabel = computed(() => (props.badge === 'same-date' ? 'Same date' : 'Newest'))
 const badgeTitle = computed(() =>
@@ -69,6 +71,7 @@ onBeforeUnmount(() => window.clearTimeout(resetTimer))
     class="row"
     :class="{
       'with-source': showSource,
+      'duplicate-row': !showSource,
       'newest-row': badge === 'newest',
       'batch-edge': showSource && isBatch,
     }"
@@ -77,7 +80,23 @@ onBeforeUnmount(() => window.clearTimeout(resetTimer))
 
     <div class="name-cell">
       <span class="name" :title="file.name">{{ file.name }}</span>
-      <span class="folder" :title="displayPath(file.folder)">{{ folderHint }}</span>
+      <span class="file-meta">
+        <span class="file-kind">{{ kindLabel }}</span>
+        <span
+          v-if="showSource"
+          class="source-label"
+          :class="file.source === 'batch' ? 'batch' : 'main'"
+        >
+          {{ sourceLabel }}
+        </span>
+      </span>
+    </div>
+
+    <div class="folder-cell" :title="displayPath(file.folder)">
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M1.8 4.5a1 1 0 0 1 1-1h3.1l1.5 1.7h5.8a1 1 0 0 1 1 1v5.3a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1z" />
+      </svg>
+      <span>{{ folderHint }}</span>
     </div>
 
     <div class="date-cell">
@@ -100,9 +119,14 @@ onBeforeUnmount(() => window.clearTimeout(resetTimer))
         type="button"
         class="btn small open"
         :disabled="busy"
+        aria-label="Open file"
+        title="Open file"
         @click="emit('open', file.path)"
       >
-        Open file
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M9 2.5h4.5V7M13.2 2.8 7.5 8.5" />
+          <path d="M11.5 8.5v4a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1h4" />
+        </svg>
       </button>
       <button
         type="button"
@@ -153,6 +177,17 @@ onBeforeUnmount(() => window.clearTimeout(resetTimer))
   border-left: 3px solid transparent;
 }
 
+.row.duplicate-row,
+.row.with-source {
+  grid-template-columns: 22px minmax(150px, 1.45fr) minmax(110px, 1fr) 168px 54px 70px auto;
+  gap: 8px;
+  padding: 6px 12px;
+}
+
+.row.duplicate-row {
+  border-left: 0;
+}
+
 .row.with-source.batch-edge {
   border-left-color: var(--edge-batch);
 }
@@ -189,9 +224,57 @@ onBeforeUnmount(() => window.clearTimeout(resetTimer))
   white-space: nowrap;
 }
 
-.folder {
-  font-size: 12px;
+.file-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.source-label {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  line-height: 1.4;
+}
+
+.source-label.main {
+  background: var(--source-main-bg);
+  color: var(--source-main-fg);
+}
+
+.source-label.batch {
+  background: var(--source-batch-bg);
+  color: var(--source-batch-fg);
+}
+
+.file-kind {
   color: var(--text-muted);
+  font-size: 10px;
+  line-height: 1.25;
+}
+
+.folder-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.folder-cell svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.folder-cell span {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -253,5 +336,64 @@ onBeforeUnmount(() => window.clearTimeout(resetTimer))
   align-items: center;
   gap: var(--sp-1);
   justify-content: flex-end;
+}
+
+.row .name {
+  font-size: 11px;
+  font-weight: 550;
+}
+
+.row .date {
+  font-size: 11px;
+}
+
+.row .relative,
+.row .size,
+.row .badge {
+  font-size: 10px;
+}
+
+.row .open {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+}
+
+.row .open svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.row .icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+
+@media (max-width: 1050px) {
+  .row.duplicate-row,
+  .row.with-source {
+    grid-template-columns: 22px minmax(120px, 1.4fr) minmax(90px, 1fr) 150px 48px 66px auto;
+    gap: 6px;
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+}
+
+@media (max-width: 800px) {
+  .row.duplicate-row,
+  .row.with-source {
+    grid-template-columns: 22px minmax(120px, 1fr) 150px 48px 66px auto;
+  }
+
+  .row .folder-cell {
+    display: none;
+  }
 }
 </style>

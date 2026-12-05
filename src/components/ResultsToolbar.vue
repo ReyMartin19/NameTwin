@@ -101,8 +101,13 @@ function tabTooltip(tab: ResultTabSpec): string | undefined {
 </script>
 
 <template>
-  <div class="toolbar" role="toolbar" aria-label="Result filters and export">
-    <div class="stats-row">
+  <div
+    class="toolbar"
+    :class="{ duplicates: !showOnlyNewerControl, batches: showOnlyNewerControl }"
+    role="toolbar"
+    aria-label="Result filters and export"
+  >
+    <div v-if="stats.length" class="stats-row">
       <div class="stats">
         <StatChip
           v-for="(stat, i) in stats"
@@ -139,18 +144,25 @@ function tabTooltip(tab: ResultTabSpec): string | undefined {
             <span class="tab-badge">{{ formatCount(tab.count) }}</span>
           </button>
         </div>
+        <span v-if="filteredNote && !stats.length" class="filtered-note">{{ filteredNote }}</span>
       </div>
 
       <div class="controls-row">
         <div class="controls">
-          <input
-            :value="search"
-            type="search"
-            class="input search"
-            placeholder="Search groups or file names"
-            aria-label="Search groups"
-            @input="emit('update:search', ($event.target as HTMLInputElement).value)"
-          />
+          <label class="search-control">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="7" cy="7" r="4.3" />
+              <path d="m10.2 10.2 3.2 3.2" />
+            </svg>
+            <input
+              :value="search"
+              type="search"
+              class="input search"
+              :placeholder="showOnlyNewerControl ? 'Search groups or file names' : 'Search names or files'"
+              aria-label="Search groups"
+              @input="emit('update:search', ($event.target as HTMLInputElement).value)"
+            />
+          </label>
 
           <div class="segmented" role="group" aria-label="File type filter">
             <button
@@ -179,12 +191,16 @@ function tabTooltip(tab: ResultTabSpec): string | undefined {
 
           <label class="sort">
             <span class="sr-only">Sort groups by</span>
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3 4.5h10M5 8h6M7 11.5h2" />
+              <path d="m2.8 2.5 1.4 1.4-1.4 1.4M13.2 10.7l-1.4 1.4 1.4 1.4" />
+            </svg>
             <select
               :value="sortMode"
               @change="emit('update:sortMode', ($event.target as HTMLSelectElement).value as SortMode)"
             >
-              <option value="name">Sort by name</option>
-              <option value="size">Sort by group size</option>
+              <option value="name">{{ showOnlyNewerControl ? 'Sort by name' : 'Name' }}</option>
+              <option value="size">{{ showOnlyNewerControl ? 'Sort by group size' : 'Group size' }}</option>
             </select>
           </label>
 
@@ -195,6 +211,9 @@ function tabTooltip(tab: ResultTabSpec): string | undefined {
             :title="canExport ? 'Export the full result to CSV' : 'Nothing to export yet'"
             @click="emit('export')"
           >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M8 2.5v7m0 0 2.5-2.5M8 9.5 5.5 7M3 11v2h10v-2" />
+            </svg>
             {{ exporting ? 'Exporting…' : 'Export to CSV' }}
           </button>
         </div>
@@ -208,6 +227,46 @@ function tabTooltip(tab: ResultTabSpec): string | undefined {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
+}
+
+.duplicates,
+.batches {
+  gap: 8px;
+}
+
+.duplicates .tab-controls-row,
+.batches .tab-controls-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+.duplicates .tab-row,
+.duplicates .controls-row,
+.duplicates .controls,
+.batches .tab-row,
+.batches .controls-row,
+.batches .controls {
+  width: 100%;
+}
+
+.duplicates .tab-row,
+.batches .tab-row {
+  flex: none;
+  justify-content: space-between;
+}
+
+.duplicates .controls-row,
+.batches .controls-row {
+  justify-content: stretch;
+  padding-top: 6px;
+}
+
+.duplicates .controls,
+.batches .controls {
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  gap: 8px;
 }
 
 .stats-row {
@@ -246,7 +305,7 @@ function tabTooltip(tab: ResultTabSpec): string | undefined {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--sp-2);
+  gap: var(--sp-3);
   min-width: 0;
 }
 
@@ -269,6 +328,16 @@ function tabTooltip(tab: ResultTabSpec): string | undefined {
     box-shadow 0.12s ease;
 }
 
+.batches .tab,
+.duplicates .tab {
+  min-height: 34px;
+  padding: 5px 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+}
+
 .tab:hover:not(.active) {
   border-color: var(--control-border-strong);
   color: var(--text);
@@ -279,6 +348,15 @@ function tabTooltip(tab: ResultTabSpec): string | undefined {
   border-color: var(--accent);
   color: var(--mode-active-fg);
   box-shadow: inset 0 0 0 1px rgb(47 111 235 / 0.08);
+}
+
+.duplicates .tab.active,
+.batches .tab.active {
+  border-color: transparent;
+  border-bottom-color: var(--accent);
+  background: transparent;
+  color: var(--mode-active-fg);
+  box-shadow: none;
 }
 
 .tab-badge {
@@ -296,8 +374,22 @@ function tabTooltip(tab: ResultTabSpec): string | undefined {
   line-height: 1;
 }
 
+.duplicates .tab-badge,
+.batches .tab-badge {
+  min-width: 20px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--chip-bg);
+}
+
 .tab.active .tab-badge {
   background: rgba(255, 255, 255, 0.2);
+}
+
+.duplicates .tab.active .tab-badge,
+.batches .tab.active .tab-badge {
+  background: var(--mode-active-bg);
 }
 
 .tab:focus-visible,
@@ -332,9 +424,41 @@ select:focus-visible,
   min-width: 0;
 }
 
+.search-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.search-control svg {
+  position: absolute;
+  left: 10px;
+  z-index: 1;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  pointer-events: none;
+}
+
 .search {
   width: 200px;
   max-width: 100%;
+}
+
+.duplicates .search-control,
+.batches .search-control {
+  flex: 1 1 300px;
+  min-width: 140px;
+}
+
+.duplicates .search,
+.batches .search {
+  width: 100%;
+  padding-left: 32px;
 }
 
 .segmented {
@@ -384,8 +508,61 @@ select:focus-visible,
   cursor: pointer;
 }
 
+.duplicates .sort,
+.batches .sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--control-h);
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+}
+
+.duplicates .sort svg,
+.batches .sort svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.duplicates .sort select,
+.batches .sort select {
+  height: 100%;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+}
+
 .export {
   flex: none;
+}
+
+.duplicates .export,
+.batches .export {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: var(--control-h);
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.duplicates .export svg,
+.batches .export svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 @media (max-width: 860px) {
@@ -393,13 +570,27 @@ select:focus-visible,
     gap: var(--sp-2);
   }
 
-  .stats,
-  .controls {
+  .stats {
     display: contents;
+  }
+
+  .duplicates .controls,
+  .batches .controls {
+    flex-wrap: wrap;
+  }
+
+  .duplicates .search-control,
+  .batches .search-control {
+    flex: 1 1 100%;
   }
 
   .search {
     width: 140px;
+  }
+
+  .duplicates .search,
+  .batches .search {
+    width: 100%;
   }
 
   .label-long {
@@ -439,6 +630,16 @@ select:focus-visible,
 
   .tab {
     flex: 0 0 auto;
+  }
+
+  .duplicates .controls,
+  .batches .controls {
+    flex-wrap: wrap;
+  }
+
+  .duplicates .search-control,
+  .batches .search-control {
+    flex-basis: 100%;
   }
 }
 </style>

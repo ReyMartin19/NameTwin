@@ -32,8 +32,8 @@ const newestSummary = computed(() => {
   const shared = badges.value.get(newest.path) === 'same-date'
   const when = formatDate(newest.modifiedIso)
   return shared
-    ? `Newest date shared by ${props.group.files.length} files — ${newest.name} · ${when}`
-    : `Newest: ${newest.name} · ${when}`
+    ? `${props.group.files.length} files share the latest timestamp · ${when}`
+    : `Latest: ${newest.name} · ${when}`
 })
 
 const emit = defineEmits<{

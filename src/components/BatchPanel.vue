@@ -6,6 +6,7 @@ import ResultsToolbar from './ResultsToolbar.vue'
 import SourcesPanel from './SourcesPanel.vue'
 import UnparsedList from './UnparsedList.vue'
 import { cancelScan, checkBatch, exportBatchCsv } from '../lib/api'
+import { removeBatchFolderResults } from '../lib/batchResults'
 import { formatCount } from '../lib/format'
 import type { BatchGroup, BatchResult, ScanProgress } from '../types'
 
@@ -36,6 +37,7 @@ const batchFolders = ref<string[]>([])
 const scanning = ref(false)
 const result = ref<BatchResult | null>(null)
 const exporting = ref(false)
+let checkedBatchFolders: string[] = []
 
 const search = ref('')
 const typeFilter = ref<TypeFilter>('all')
@@ -50,7 +52,7 @@ async function chooseMain() {
     if (!picked || Array.isArray(picked)) return
     // Changing main invalidates the result and any saved paths, so start clean.
     emit('update:mainFolder', picked)
-    result.value = null
+    resetBatchResults()
   } catch (e) {
     emit('error', `Could not open the folder picker: ${e}`)
   }
@@ -74,13 +76,69 @@ async function addBatchFolders() {
 }
 
 function removeBatchFolder(path: string) {
+  if (scanning.value || exporting.value) return
+  const wasChecked = checkedBatchFolders.includes(path)
   batchFolders.value = batchFolders.value.filter((f) => f !== path)
+  if (!wasChecked) return
+
+  checkedBatchFolders = checkedBatchFolders.filter((folder) => folder !== path)
+  if (!result.value) return
+  if (checkedBatchFolders.length === 0) {
+    resetBatchResults()
+    return
+  }
+
+  result.value = removeBatchFolderResults(result.value, path)
+  activeBatchTab.value = defaultBatchTab()
+  batchScroll.value = { match: 0, possible: 0, 'not-in-main': 0, unparsed: 0 }
+  emit('error', '')
+  emit('notice', '')
+  emit('exported', '')
+  void refreshBatchResults([...checkedBatchFolders])
+}
+
+async function refreshBatchResults(folders: string[]) {
+  const mainFolder = props.mainFolder
+  if (!mainFolder) {
+    resetBatchResults()
+    return
+  }
+
+  scanning.value = true
+  try {
+    result.value = await checkBatch(mainFolder, folders, props.noiseWords, props.fuzzy)
+    activeBatchTab.value = defaultBatchTab()
+    batchScroll.value = { match: 0, possible: 0, 'not-in-main': 0, unparsed: 0 }
+  } catch (e) {
+    emit('error', `Batch refresh failed: ${e}`)
+  } finally {
+    scanning.value = false
+  }
+}
+
+function resetBatchResults() {
+  result.value = null
+  checkedBatchFolders = []
+  search.value = ''
+  typeFilter.value = 'all'
+  sortMode.value = 'name'
+  onlyNewer.value = false
+  activeBatchTab.value = 'match'
+  batchScroll.value = { match: 0, possible: 0, 'not-in-main': 0, unparsed: 0 }
+  emit('error', '')
+  emit('notice', '')
+  emit('exported', '')
+}
+
+function clearBatchResults() {
+  if (scanning.value || exporting.value) return
+  resetBatchResults()
 }
 
 /* ---------- checking ---------- */
 
 async function startCheck() {
-  if (scanning.value) return
+  if (scanning.value || exporting.value) return
   if (!props.mainFolder) {
     emit('error', 'Choose the main folder first.')
     return
@@ -93,16 +151,21 @@ async function startCheck() {
   emit('exported', '')
   scanning.value = true
   result.value = null
+  checkedBatchFolders = []
+  const batchFoldersToCheck = [...batchFolders.value]
 
   try {
     result.value = await checkBatch(
       props.mainFolder,
-      batchFolders.value,
+      batchFoldersToCheck,
       props.noiseWords,
       props.fuzzy,
     )
+    checkedBatchFolders = batchFoldersToCheck
     activeBatchTab.value = defaultBatchTab()
   } catch (e) {
+    result.value = null
+    checkedBatchFolders = []
     emit('error', `Batch check failed: ${e}`)
   } finally {
     scanning.value = false
@@ -174,30 +237,7 @@ const filtered = computed(
 )
 
 const canExport = computed(() => totalGroupCount.value > 0)
-
-/** Matches the chip shape ResultsToolbar expects. */
-interface StatSpec {
-  label: string
-  value: string
-  title?: string
-  muted?: boolean
-}
-
-/** One chip per number, rather than a sentence that has to be re-read. */
-const summaryStats = computed<StatSpec[]>(() => {
-  const r = result.value
-  if (!r) return []
-  return [
-    { label: 'batch files', value: formatCount(r.totalBatchFiles) },
-    { label: 'skipped', value: formatCount(r.skippedItems), muted: true },
-    {
-      label: 'main files compared',
-      value: formatCount(r.totalMainFiles),
-      title: 'Files read from the main folder for comparison',
-      muted: true,
-    },
-  ]
-})
+const canClear = computed(() => result.value !== null)
 
 const batchTabs = computed(() => {
   const r = result.value
@@ -340,10 +380,10 @@ const phaseLabel = computed(() =>
       :progress-text="scanProgressText"
       :progress-counts="scanProgressCounts"
       primary-label="Check batch"
-      :can-start="Boolean(mainFolder) && batchFolders.length > 0"
+      :can-start="Boolean(mainFolder) && batchFolders.length > 0 && !exporting"
       :fuzzy="fuzzy"
       :noise-word-count="noiseWords.length"
-      :busy="scanning"
+      :busy="scanning || exporting"
       @add-batch="addBatchFolders"
       @remove-batch="removeBatchFolder"
       @choose-main="chooseMain"
@@ -357,108 +397,145 @@ const phaseLabel = computed(() =>
          sources panel, above the results toolbar. -->
     <slot name="banners" />
 
-    <!-- Results toolbar, present only once a check has produced results. -->
-    <div v-if="result" class="toolbar-row">
-      <ResultsToolbar
-        :tabs="batchTabs"
-        :active-tab="activeBatchTab"
-        :stats="summaryStats"
-        :search="search"
-        :type-filter="typeFilter"
-        :sort-mode="sortMode"
-        :show-only-newer-control="true"
-        :show-only-newer="onlyNewer"
-        :can-export="canExport"
-        :exporting="exporting"
-        :busy="scanning"
-        :filtered-note="filteredNote"
-        @update:search="search = $event"
-        @update:type-filter="typeFilter = $event"
-        @update:sort-mode="sortMode = $event"
-        @update:show-only-newer="onlyNewer = $event"
-        @update:active-tab="activeBatchTab = $event as 'match' | 'possible' | 'not-in-main' | 'unparsed'"
-        @export="exportResults"
-      />
-    </div>
+    <section class="batch-results" aria-label="Results">
+      <header class="results-heading">
+        <h2>Results</h2>
+        <div class="results-meta">
+          <div v-if="result" class="scan-summary">
+            <span class="scan-complete" aria-label="Check complete">✓</span>
+            <span><strong>{{ formatCount(result.totalBatchFiles) }}</strong> batch files checked</span>
+            <span class="summary-separator" aria-hidden="true">·</span>
+            <span>{{ formatCount(result.skippedItems) }} skipped</span>
+            <span class="summary-separator" aria-hidden="true">·</span>
+            <span>{{ formatCount(result.totalMainFiles) }} main files compared</span>
+            <span
+              class="summary-info"
+              title="Files read from the main folder for comparison"
+              aria-label="Files read from the main folder for comparison"
+            >ⓘ</span>
+          </div>
+          <button
+            v-if="canClear"
+            type="button"
+            class="btn small"
+            :disabled="scanning || exporting"
+            title="Clear results"
+            aria-label="Clear results"
+            @click="clearBatchResults"
+          >
+            Clear
+          </button>
+        </div>
+      </header>
 
-    <div class="results">
-      <p v-if="!result" class="empty-state">
-        Choose the main folder, add your new batch, then press Check batch
-      </p>
+      <div v-if="!result" class="empty-results">
+        <span class="empty-results-icon" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none">
+            <path d="M7 12.5a2 2 0 0 1 2-2h8l3 3.5h11a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z" />
+            <circle cx="23.5" cy="23.5" r="5.5" />
+            <path d="m27.5 27.5 4 4" />
+          </svg>
+        </span>
+        <h3>Ready when you are</h3>
+        <p>Choose the main folder, add a batch folder, then press Check batch to compare file names.</p>
+      </div>
 
       <template v-else>
-        <div class="list-area">
-          <p v-if="activeBatchTab === 'match' && totalGroupCount === 0" class="empty-state">
-            Every new file already matches a main file
-          </p>
-          <p v-else-if="activeBatchTab === 'match' && totalGroupCount > 0 && matchGroups.length === 0" class="empty-state">
-            No matches in main match the current filters.
-          </p>
-          <BatchGroupList
-            v-else-if="activeBatchTab === 'match' && totalGroupCount > 0 && matchGroups.length > 0"
-            :key="activeBatchTab"
-            section="match"
-            :match-groups="matchGroups"
-            :possible-groups="[]"
-            :not-in-main="[]"
-            :busy="scanning"
-            :scroll-top="batchScroll[activeBatchTab] || 0"
-            @update:scroll-top="batchScroll[activeBatchTab] = $event"
-            @open="$emit('open', $event)"
-            @reveal="$emit('reveal', $event)"
-            @copied="$emit('copied')"
-            @copy-failed="$emit('copy-failed')"
-          />
+        <ResultsToolbar
+          :tabs="batchTabs"
+          :active-tab="activeBatchTab"
+          :stats="[]"
+          :search="search"
+          :type-filter="typeFilter"
+          :sort-mode="sortMode"
+          :show-only-newer-control="true"
+          :show-only-newer="onlyNewer"
+          :can-export="canExport"
+          :exporting="exporting"
+          :busy="scanning"
+          :filtered-note="filteredNote"
+          @update:search="search = $event"
+          @update:type-filter="typeFilter = $event"
+          @update:sort-mode="sortMode = $event"
+          @update:show-only-newer="onlyNewer = $event"
+          @update:active-tab="activeBatchTab = $event as 'match' | 'possible' | 'not-in-main' | 'unparsed'"
+          @export="exportResults"
+        />
 
-          <p v-else-if="activeBatchTab === 'possible' && possibleGroups.length === 0" class="empty-state">
-            No possible matches. Turn on fuzzy matching and scan again to look for near-matches.
-          </p>
-          <BatchGroupList
-            v-else-if="activeBatchTab === 'possible' && possibleGroups.length > 0"
-            :key="activeBatchTab"
-            section="possible"
-            :match-groups="[]"
-            :possible-groups="possibleGroups"
-            :not-in-main="[]"
-            :busy="scanning"
-            :scroll-top="batchScroll[activeBatchTab] || 0"
-            @update:scroll-top="batchScroll[activeBatchTab] = $event"
-            @open="$emit('open', $event)"
-            @reveal="$emit('reveal', $event)"
-            @copied="$emit('copied')"
-            @copy-failed="$emit('copy-failed')"
-          />
+        <div class="results">
+          <div class="list-area">
+            <p v-if="activeBatchTab === 'match' && totalGroupCount === 0" class="empty-state">
+              Every new file already matches a main file
+            </p>
+            <p v-else-if="activeBatchTab === 'match' && totalGroupCount > 0 && matchGroups.length === 0" class="empty-state">
+              No matches in main match the current filters.
+            </p>
+            <BatchGroupList
+              v-else-if="activeBatchTab === 'match' && totalGroupCount > 0 && matchGroups.length > 0"
+              :key="activeBatchTab"
+              section="match"
+              :match-groups="matchGroups"
+              :possible-groups="[]"
+              :not-in-main="[]"
+              :busy="scanning"
+              :scroll-top="batchScroll[activeBatchTab] || 0"
+              @update:scroll-top="batchScroll[activeBatchTab] = $event"
+              @open="$emit('open', $event)"
+              @reveal="$emit('reveal', $event)"
+              @copied="$emit('copied')"
+              @copy-failed="$emit('copy-failed')"
+            />
 
-          <p v-else-if="activeBatchTab === 'not-in-main' && notInMain.length === 0" class="empty-state">
-            No new names are outside the main folder.
-          </p>
-          <BatchGroupList
-            v-else-if="activeBatchTab === 'not-in-main' && notInMain.length > 0"
-            :key="activeBatchTab"
-            section="not-in-main"
-            :match-groups="[]"
-            :possible-groups="[]"
-            :not-in-main="notInMain"
-            :busy="scanning"
-            :scroll-top="batchScroll[activeBatchTab] || 0"
-            @update:scroll-top="batchScroll[activeBatchTab] = $event"
-            @open="$emit('open', $event)"
-            @reveal="$emit('reveal', $event)"
-            @copied="$emit('copied')"
-            @copy-failed="$emit('copy-failed')"
-          />
+            <p v-else-if="activeBatchTab === 'possible' && possibleGroups.length === 0" class="empty-state">
+              No possible matches. Turn on fuzzy matching and scan again to look for near-matches.
+            </p>
+            <BatchGroupList
+              v-else-if="activeBatchTab === 'possible' && possibleGroups.length > 0"
+              :key="activeBatchTab"
+              section="possible"
+              :match-groups="[]"
+              :possible-groups="possibleGroups"
+              :not-in-main="[]"
+              :busy="scanning"
+              :scroll-top="batchScroll[activeBatchTab] || 0"
+              @update:scroll-top="batchScroll[activeBatchTab] = $event"
+              @open="$emit('open', $event)"
+              @reveal="$emit('reveal', $event)"
+              @copied="$emit('copied')"
+              @copy-failed="$emit('copy-failed')"
+            />
 
-          <p v-else-if="activeBatchTab === 'unparsed' && unparsedFiles.length === 0" class="empty-state">
-            No unparsed batch names found.
-          </p>
-          <UnparsedList
-            v-else-if="activeBatchTab === 'unparsed' && unparsedFiles.length > 0"
-            :files="unparsedFiles"
-            class="unparsed-area"
-          />
+            <p v-else-if="activeBatchTab === 'not-in-main' && notInMain.length === 0" class="empty-state">
+              No new names are outside the main folder.
+            </p>
+            <BatchGroupList
+              v-else-if="activeBatchTab === 'not-in-main' && notInMain.length > 0"
+              :key="activeBatchTab"
+              section="not-in-main"
+              :match-groups="[]"
+              :possible-groups="[]"
+              :not-in-main="notInMain"
+              :busy="scanning"
+              :scroll-top="batchScroll[activeBatchTab] || 0"
+              @update:scroll-top="batchScroll[activeBatchTab] = $event"
+              @open="$emit('open', $event)"
+              @reveal="$emit('reveal', $event)"
+              @copied="$emit('copied')"
+              @copy-failed="$emit('copy-failed')"
+            />
+
+            <p v-else-if="activeBatchTab === 'unparsed' && unparsedFiles.length === 0" class="empty-state">
+              No unparsed batch names found.
+            </p>
+            <UnparsedList
+              v-else-if="activeBatchTab === 'unparsed' && unparsedFiles.length > 0"
+              :files="unparsedFiles"
+              class="unparsed-area"
+            />
+          </div>
         </div>
       </template>
-    </div>
+    </section>
   </div>
 </template>
 
@@ -470,13 +547,118 @@ const phaseLabel = computed(() =>
   min-height: 0;
 }
 
-.toolbar-row {
+.batch-results {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin-top: 16px;
+}
+
+.results-heading {
+  display: flex;
   flex: none;
-  margin: 10px 20px 0;
-  padding: 10px 14px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 24px;
+  margin-bottom: 8px;
+}
+
+.results-heading h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.results-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  min-width: 0;
+}
+
+.scan-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.scan-summary strong {
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.scan-complete {
+  color: var(--badge-newest-fg);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.summary-separator,
+.summary-info {
+  color: var(--text-muted);
+}
+
+.summary-info {
+  font-size: 12px;
+}
+
+.empty-results {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 28px;
   border: 1px solid var(--panel-border);
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--panel-bg);
+  text-align: center;
+}
+
+.empty-results-icon {
+  display: grid;
+  flex: none;
+  width: 92px;
+  height: 92px;
+  place-items: center;
+  margin-bottom: 14px;
+  border: 1px solid var(--panel-border);
+  border-radius: 24px;
+  background: var(--surface-hover);
+  color: var(--accent);
+}
+
+.empty-results-icon svg {
+  width: 60px;
+  height: 60px;
+  padding: 12px;
+  border-radius: 15px;
+  background: var(--mode-active-bg);
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.empty-results h3 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 650;
+}
+
+.empty-results p {
+  max-width: 48ch;
+  margin: 5px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
 }
 
 .results {
@@ -484,7 +666,7 @@ const phaseLabel = computed(() =>
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: var(--sp-3) 20px var(--sp-4);
+  padding: 12px 0 0;
 }
 
 .list-area {

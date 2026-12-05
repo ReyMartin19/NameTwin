@@ -3,7 +3,6 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { DynamicScroller, DynamicScrollerItem } from 'vue-virtual-scroller'
 import type { BatchGroup } from '../types'
 import GroupCard from './GroupCard.vue'
-import { formatCount } from '../lib/format'
 
 /**
  * A section heading or a group, flattened into one list so a single scroller
@@ -11,7 +10,7 @@ import { formatCount } from '../lib/format'
  * sections instead of two and each group carries its own badges.
  */
 type ListItem =
-  | { kind: 'header'; id: string; title: string; count: number; hint?: string }
+  | { kind: 'header'; id: string; title: string; hint?: string }
   | { kind: 'group'; id: string; group: BatchGroup; possible: boolean }
 
 const props = withDefaults(
@@ -53,7 +52,6 @@ if (props.section === 'all' || props.section === 'match') {
       kind: 'header',
       id: 'header-match',
       title: 'Matches main',
-      count: props.matchGroups.length,
       hint: 'The new file has exactly the same normalised name as a main file.',
     })
     for (const group of props.matchGroups) {
@@ -68,7 +66,6 @@ if (props.section === 'all' || props.section === 'possible') {
       kind: 'header',
       id: 'header-possible',
       title: 'Possible matches',
-      count: props.possibleGroups.length,
       hint: 'Similar names that are not exact duplicates. Each new name is compared with the main names directly, and never through another name, so chains of near-matches are not merged together.',
     })
     for (const group of props.possibleGroups) {
@@ -83,7 +80,6 @@ if (props.section === 'all' || props.section === 'not-in-main') {
       kind: 'header',
       id: 'header-not-in-main',
       title: 'Not in main',
-      count: props.notInMain.length,
       hint: 'No main file has this name, so it is a genuinely new record. Copies of it within the batch are grouped together.',
     })
     for (const group of props.notInMain) {
@@ -163,8 +159,9 @@ watch(
     <div v-if="usePlainRendering" class="stack">
       <template v-for="item in items" :key="item.id">
         <div v-if="item.kind === 'header'" class="section">
-          <h2 class="section-title">{{ item.title }}</h2>
-          <span class="section-count">{{ formatCount(item.count) }}</span>
+          <div class="section-heading">
+            <h2 class="section-title">{{ item.title }}</h2>
+          </div>
           <p v-if="item.hint" class="section-hint">{{ item.hint }}</p>
         </div>
         <GroupCard
@@ -201,8 +198,9 @@ watch(
         >
           <div :class="{ 'card-wrap': item.kind === 'group' }">
             <div v-if="item.kind === 'header'" class="section">
-              <h2 class="section-title">{{ item.title }}</h2>
-              <span class="section-count">{{ formatCount(item.count) }}</span>
+              <div class="section-heading">
+                <h2 class="section-title">{{ item.title }}</h2>
+              </div>
               <p v-if="item.hint" class="section-hint">{{ item.hint }}</p>
             </div>
             <GroupCard
@@ -260,34 +258,31 @@ watch(
 }
 
 .section {
-  padding: 4px 2px 10px;
+  padding: 2px 0 8px;
+}
+
+.section-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
 }
 
 /* Headings and descriptions wrap freely at any window width: no fixed height,
    no single line, no ellipsis and nothing hidden. They must stay unconstrained
    so the text is fully readable rather than truncated. */
 .section-title {
-  display: inline;
   margin: 0;
-  font-size: 13px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text-muted);
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
   height: auto;
   white-space: normal;
   overflow: visible;
 }
 
-.section-count {
-  margin-left: 8px;
-  font-size: 12px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-}
-
 .section-hint {
-  margin: 6px 0 0;
-  font-size: 12px;
+  margin: 0;
+  font-size: 11px;
   color: var(--text-muted);
   max-width: 70ch;
   height: auto;
