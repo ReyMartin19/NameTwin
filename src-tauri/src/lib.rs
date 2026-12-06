@@ -3,16 +3,21 @@ pub mod export;
 pub mod grouping;
 pub mod model;
 pub mod normalize;
+pub mod rename;
+pub mod rename_apply;
 pub mod scan;
 pub mod settings;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use model::{ScanProgress, ScanResult};
 use normalize::NoiseWords;
+use rename::{ExistingFile, RenamePlan, RenameRules, RenameSource};
+use rename_apply::{JournalPhase, RenameHistory};
 use scan::{CancelToken, ProgressSink};
 use settings::Settings;
 
@@ -57,6 +62,37 @@ impl ScanState {
 
         let token = CancelToken::new();
         let mut slot = self.cancel.lock().map_err(|_| "scan state poisoned")?;
+        *slot = Some(token.clone());
+        Ok(token)
+    }
+
+    fn finish(&self) {
+        if let Ok(mut running) = self.running.lock() {
+            *running = false;
+        }
+        if let Ok(mut slot) = self.cancel.lock() {
+            *slot = None;
+        }
+    }
+}
+
+/// Shared state for rename apply (separate from scan so they don't block each other).
+#[derive(Default)]
+pub struct RenameState {
+    cancel: Mutex<Option<CancelToken>>,
+    running: Mutex<bool>,
+}
+
+impl RenameState {
+    fn begin(&self) -> Result<CancelToken, String> {
+        let mut running = self.running.lock().map_err(|_| "rename state poisoned")?;
+        if *running {
+            return Err("a rename is already running".to_string());
+        }
+        *running = true;
+        drop(running);
+        let token = CancelToken::new();
+        let mut slot = self.cancel.lock().map_err(|_| "rename state poisoned")?;
         *slot = Some(token.clone());
         Ok(token)
     }
@@ -176,6 +212,43 @@ fn export_batch_csv(result: model::BatchResult, save_path: String) -> Result<(),
     export::write_batch_csv(&result, Path::new(&save_path), export::local_offset())
 }
 
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenameCsvRow {
+    status: String,
+    old_name: String,
+    new_name: String,
+    folder: String,
+    reason: String,
+}
+
+/// Writes a rename preview to CSV (UTF-8 BOM) for review.
+#[tauri::command]
+fn export_rename_csv(rows: Vec<RenameCsvRow>, save_path: String) -> Result<(), String> {
+    let mut out = String::from("\u{FEFF}Status,Old name,New name,Folder,Reason\r\n");
+    fn esc(v: &str) -> String {
+        if v.contains(',') || v.contains('"') || v.contains('\n') || v.contains('\r') {
+            format!("\"{}\"", v.replace('"', "\"\""))
+        } else {
+            v.to_string()
+        }
+    }
+    for r in rows {
+        out.push_str(&esc(&r.status));
+        out.push(',');
+        out.push_str(&esc(&r.old_name));
+        out.push(',');
+        out.push_str(&esc(&r.new_name));
+        out.push(',');
+        out.push_str(&esc(&r.folder));
+        out.push(',');
+        out.push_str(&esc(&r.reason));
+        out.push_str("\r\n");
+    }
+    std::fs::write(Path::new(&save_path), out)
+        .map_err(|e| format!("Could not write CSV {}: {e}", save_path))
+}
+
 /// Loads the persisted user preferences.
 #[tauri::command]
 fn load_settings(app: AppHandle) -> Result<Settings, String> {
@@ -193,6 +266,436 @@ fn app_data_dir(app: &AppHandle) -> std::path::PathBuf {
     app.path()
         .app_data_dir()
         .unwrap_or_else(|_| std::env::temp_dir().join("NameTwin"))
+}
+
+fn rename_journals_dir(app: &AppHandle) -> PathBuf {
+    app_data_dir(app).join("rename-journals")
+}
+
+fn ensure_rename_journals_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = rename_journals_dir(app);
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("could not create rename journal directory: {error}"))?;
+    Ok(dir)
+}
+
+fn new_journal_path(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = ensure_rename_journals_dir(app)?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let pid = std::process::id();
+    for attempt in 0u32..100 {
+        let name = if attempt == 0 {
+            format!("nametwin-rename-{now}-{pid}.jsonl")
+        } else {
+            format!("nametwin-rename-{now}-{pid}-{attempt}.jsonl")
+        };
+        let path = dir.join(name);
+        if !path.exists() {
+            return Ok(path);
+        }
+    }
+    Err("Could not allocate a unique rename journal path.".to_string())
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RenameApplyResult {
+    journal_path: String,
+    phase: JournalPhase,
+    renamed: usize,
+    failed: usize,
+    skipped: usize,
+    failures: Vec<rename_apply::ApplyFailure>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct JournalSummary {
+    path: String,
+    phase: JournalPhase,
+    renamed: usize,
+    failed: usize,
+    skipped: usize,
+    failures: Vec<rename_apply::ApplyFailure>,
+    interrupted: bool,
+    folders: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LeftoverTempFile {
+    path: String,
+    folder: String,
+    original_name: Option<String>,
+    original_path: Option<String>,
+    journal_path: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RenameRecoveryInfo {
+    interrupted: Vec<JournalSummary>,
+    leftover_temp_files: Vec<LeftoverTempFile>,
+    history: Vec<JournalSummary>,
+}
+
+fn summarize_journal(path: &Path) -> Result<JournalSummary, String> {
+    let history = rename_apply::journal_history(path)?;
+    let interrupted = matches!(
+        history.phase,
+        JournalPhase::Applying | JournalPhase::Recovering | JournalPhase::Undoing
+    );
+    let mut folders: Vec<String> = history
+        .execution
+        .files
+        .iter()
+        .map(|file| {
+            Path::new(&file.original_path)
+                .parent()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        })
+        .filter(|s| !s.is_empty())
+        .collect();
+    folders.sort();
+    folders.dedup();
+    Ok(JournalSummary {
+        path: path.to_string_lossy().into_owned(),
+        phase: history.phase,
+        renamed: history.renamed,
+        failed: history.failed,
+        skipped: history.skipped,
+        failures: history.failures,
+        interrupted,
+        folders,
+    })
+}
+
+fn prune_journal_history(dir: &Path, keep: usize) -> Result<(), String> {
+    let mut journals = rename_apply::list_journal_files(dir)?;
+    // newest last by filename (timestamp-based name)
+    journals.sort();
+    if journals.len() <= keep {
+        return Ok(());
+    }
+    let to_consider = journals.len() - keep;
+    for path in journals.into_iter().take(to_consider) {
+        // delete_journal enforces "only when it allows it"
+        let _ = rename_apply::delete_journal(&path);
+    }
+    Ok(())
+}
+
+fn collect_recovery_info_from_dir(dir: &Path) -> Result<RenameRecoveryInfo, String> {
+    std::fs::create_dir_all(dir)
+        .map_err(|error| format!("could not create rename journal directory: {error}"))?;
+    // Keep history bounded (only deletable journals will be removed).
+    let _ = prune_journal_history(dir, 50);
+
+    let mut interrupted = Vec::new();
+    let mut history = Vec::new();
+    let mut folders: Vec<String> = Vec::new();
+    for path in rename_apply::list_journal_files(dir)? {
+        match summarize_journal(&path) {
+            Ok(summary) => {
+                folders.extend(summary.folders.clone());
+                if summary.interrupted {
+                    interrupted.push(summary.clone());
+                }
+                history.push(summary);
+            }
+            Err(_) => {
+                // Corrupt/unreadable journal: skip.
+            }
+        }
+    }
+    // newest first for display
+    history.sort_by(|a, b| b.path.cmp(&a.path));
+    interrupted.sort_by(|a, b| b.path.cmp(&a.path));
+
+    folders.sort();
+    folders.dedup();
+
+    // Scan leftover temp files in folders recorded in journals.
+    let mut leftover_temp_files = Vec::new();
+    let mut seen_temp: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for folder in &folders {
+        let folder_path = Path::new(folder);
+        if !folder_path.exists() {
+            continue;
+        }
+        let temps = rename_apply::scan_leftover_temp_files(folder_path)?;
+        for temp in temps {
+            let temp_str = temp.to_string_lossy().into_owned();
+            let key = temp_str.to_ascii_lowercase();
+            if !seen_temp.insert(key) {
+                continue;
+            }
+            // Try to associate with a journal/history entry.
+            let mut original_name = None;
+            let mut original_path = None;
+            let mut journal_path = None;
+            'outer: for summary in history.iter() {
+                if let Ok(h) = rename_apply::journal_history(Path::new(&summary.path)) {
+                    for step in &h.execution.steps {
+                        if step.uses_temporary_name && step.to_path == temp_str {
+                            let file = &h.execution.files[step.file_index];
+                            let name = Path::new(&file.original_path)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned());
+                            original_name = name;
+                            original_path = Some(file.original_path.clone());
+                            journal_path = Some(summary.path.clone());
+                            break 'outer;
+                        }
+                        if step.from_path == temp_str {
+                            let file = &h.execution.files[step.file_index];
+                            let name = Path::new(&file.original_path)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().into_owned());
+                            original_name = name;
+                            original_path = Some(file.original_path.clone());
+                            journal_path = Some(summary.path.clone());
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+            leftover_temp_files.push(LeftoverTempFile {
+                path: temp_str,
+                folder: folder.clone(),
+                original_name,
+                original_path,
+                journal_path,
+            });
+        }
+    }
+
+    Ok(RenameRecoveryInfo {
+        interrupted,
+        leftover_temp_files,
+        history,
+    })
+}
+
+fn collect_recovery_info(app: &AppHandle) -> Result<RenameRecoveryInfo, String> {
+    let dir = ensure_rename_journals_dir(app)?;
+    collect_recovery_info_from_dir(&dir)
+}
+
+// ---------- Rename commands ----------
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenameListItem {
+    path: String,
+    folder: String,
+    name: String,
+    size_bytes: u64,
+    modified_unix_ms: u64,
+}
+
+fn is_hidden_or_system(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        const FILE_ATTRIBUTE_SYSTEM: u32 = 0x4;
+        let attrs = metadata.file_attributes();
+        return attrs & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = metadata;
+        false
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RenameListResult {
+    files: Vec<RenameListItem>,
+    skipped_unsupported: usize,
+}
+
+fn walk_rename_files(
+    dir: &Path,
+    include_subfolders: bool,
+    office_only: bool,
+    out: &mut Vec<RenameListItem>,
+    skipped_unsupported: &mut usize,
+) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|error| format!("Could not read folder {}: {error}", dir.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("Could not read folder entry: {error}"))?;
+        let path = entry.path();
+        let metadata = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if is_hidden_or_system(&metadata) {
+            continue;
+        }
+        if metadata.is_dir() {
+            if include_subfolders {
+                walk_rename_files(&path, include_subfolders, office_only, out, skipped_unsupported)?;
+            }
+        } else if metadata.is_file() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if office_only && model::classify(&name).is_none() {
+                *skipped_unsupported += 1;
+                continue;
+            }
+            let folder = dir.to_string_lossy().into_owned();
+            let modified_unix_ms = metadata
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            out.push(RenameListItem {
+                path: path.to_string_lossy().into_owned(),
+                folder,
+                name,
+                size_bytes: metadata.len(),
+                modified_unix_ms,
+            });
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn rename_list_files(
+    paths: Vec<String>,
+    include_subfolders: Option<bool>,
+    file_types: Option<String>,
+) -> Result<RenameListResult, String> {
+    let include_subfolders = include_subfolders.unwrap_or(false);
+    let office_only = match file_types.as_deref() {
+        Some("all") => false,
+        _ => true, // default Excel/Word
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::new();
+        let mut skipped_unsupported = 0usize;
+        let mut seen = std::collections::HashSet::new();
+        for path in paths {
+            let p = PathBuf::from(&path);
+            if !p.exists() {
+                return Err(format!("Folder not found: {path}"));
+            }
+            if !p.is_dir() {
+                return Err(format!("Not a folder: {path}"));
+            }
+            // avoid duplicate roots
+            let key = path.to_ascii_lowercase();
+            if !seen.insert(key) {
+                continue;
+            }
+            walk_rename_files(&p, include_subfolders, office_only, &mut out, &mut skipped_unsupported)?;
+        }
+        out.sort_by(|a, b| a.path.to_ascii_lowercase().cmp(&b.path.to_ascii_lowercase()));
+        Ok(RenameListResult {
+            files: out,
+            skipped_unsupported,
+        })
+    })
+    .await
+    .map_err(|e| format!("rename list task failed: {e}"))?
+}
+
+#[tauri::command]
+fn rename_plan(
+    files: Vec<RenameSource>,
+    existing_files: Vec<ExistingFile>,
+    rules: RenameRules,
+) -> RenamePlan {
+    rename::plan_renames(&files, &existing_files, &rules)
+}
+
+#[tauri::command]
+fn rename_recheck(plan: rename_apply::ExecutionPlan) -> Result<(), String> {
+    rename_apply::recheck_plan(&plan)
+}
+
+#[tauri::command]
+fn rename_build_execution_plan(
+    plan: RenamePlan,
+    existing_files: Vec<ExistingFile>,
+) -> Result<rename_apply::ExecutionPlan, String> {
+    rename_apply::build_execution_plan(&plan, &existing_files)
+}
+
+#[tauri::command]
+async fn rename_apply(
+    app: AppHandle,
+    state: State<'_, RenameState>,
+    plan: rename_apply::ExecutionPlan,
+) -> Result<RenameApplyResult, String> {
+    let token = state.begin()?;
+    let journal_path = new_journal_path(&app)?;
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        rename_apply::apply_plan(&plan, &journal_path, &token).map(|outcome| (journal_path, outcome))
+    })
+    .await
+    .map_err(|e| {
+        state.finish();
+        format!("rename task failed: {e}")
+    })?;
+    state.finish();
+    let (journal_path, outcome) = outcome?;
+    // prune history (keeps last 50; only deletes when allowed)
+    let _ = prune_journal_history(&rename_journals_dir(&app), 50);
+    Ok(RenameApplyResult {
+        journal_path: journal_path.to_string_lossy().into_owned(),
+        phase: outcome.phase,
+        renamed: outcome.renamed,
+        failed: outcome.failed,
+        skipped: outcome.skipped,
+        failures: outcome.failures,
+    })
+}
+
+#[tauri::command]
+fn rename_cancel(state: State<'_, RenameState>) -> Result<bool, String> {
+    let slot = state.cancel.lock().map_err(|_| "rename state poisoned")?;
+    match slot.as_ref() {
+        Some(token) => {
+            token.cancel();
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+#[tauri::command]
+fn rename_recovery_info(app: AppHandle) -> Result<RenameRecoveryInfo, String> {
+    collect_recovery_info(&app)
+}
+
+#[tauri::command]
+fn rename_recover(journal_path: String) -> Result<JournalPhase, String> {
+    rename_apply::recover(Path::new(&journal_path))
+}
+
+#[tauri::command]
+fn rename_undo(journal_path: String) -> Result<(), String> {
+    rename_apply::undo(Path::new(&journal_path))
+}
+
+#[tauri::command]
+fn rename_delete_journal(journal_path: String) -> Result<(), String> {
+    rename_apply::delete_journal(Path::new(&journal_path))
+}
+
+#[tauri::command]
+fn rename_journal_history(journal_path: String) -> Result<RenameHistory, String> {
+    rename_apply::journal_history(Path::new(&journal_path))
 }
 
 /// Opens a file with the default associated application.
@@ -284,6 +787,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(ScanState::default())
+        .manage(RenameState::default())
         .invoke_handler(tauri::generate_handler![
             scan_folders,
             check_batch,
@@ -293,7 +797,19 @@ pub fn run() {
             load_settings,
             save_settings,
             export_csv,
-            export_batch_csv
+            export_batch_csv,
+            export_rename_csv,
+            rename_list_files,
+            rename_plan,
+            rename_recheck,
+            rename_build_execution_plan,
+            rename_apply,
+            rename_cancel,
+            rename_recovery_info,
+            rename_recover,
+            rename_undo,
+            rename_delete_journal,
+            rename_journal_history
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -382,5 +898,183 @@ mod tests {
             normalize_shell_path(r"\\é\share\file.xlsx"),
             r"\\é\share\file.xlsx"
         );
+    }
+}
+
+
+#[cfg(test)]
+mod rename_command_tests {
+    use super::*;
+    use crate::rename::{ExistingFile, PlanStatus, RenameRule, RenameRules, RenameSource};
+    use crate::rename_apply::{self};
+    use std::fs;
+    use std::path::Path;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct Tmp(std::path::PathBuf);
+    impl Tmp {
+        fn new(name: &str) -> Self {
+            let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+            let dir = std::env::temp_dir().join(format!("nametwin-cmd-{name}-{nanos}"));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+        fn path(&self) -> &Path { &self.0 }
+    }
+    impl Drop for Tmp {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+    fn write(p: &Path, name: &str) { fs::write(p.join(name), b"x").unwrap(); }
+    fn src(dir: &Path, name: &str) -> RenameSource {
+        let m = fs::metadata(dir.join(name)).unwrap();
+        let ms = m.modified().unwrap().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+        RenameSource { path: dir.join(name).to_string_lossy().into_owned(), folder: dir.to_string_lossy().into_owned(), name: name.to_string(), size_bytes: m.len(), modified_unix_ms: ms }
+    }
+    fn existing(dir: &Path, name: &str) -> ExistingFile {
+        ExistingFile { path: dir.join(name).to_string_lossy().into_owned(), folder: dir.to_string_lossy().into_owned(), name: name.to_string() }
+    }
+
+    #[test]
+    fn rename_list_files_respects_office_default_and_subfolder_switch() {
+        let dir = Tmp::new("list");
+        write(dir.path(), "a.xlsx");
+        write(dir.path(), "note.txt");
+        let sub = dir.path().join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("b.docx"), b"x").unwrap();
+
+        let mut out = Vec::new();
+        let mut skipped = 0usize;
+        walk_rename_files(dir.path(), false, true, &mut out, &mut skipped).unwrap();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].name, "a.xlsx");
+        assert_eq!(skipped, 1, ".txt should be skipped as unsupported in default scope");
+
+        let mut out2 = Vec::new();
+        let mut skipped2 = 0usize;
+        walk_rename_files(dir.path(), true, false, &mut out2, &mut skipped2).unwrap();
+        let names: Vec<_> = out2.iter().map(|f| f.name.clone()).collect();
+        assert!(names.contains(&"a.xlsx".to_string()));
+        assert!(names.contains(&"note.txt".to_string()));
+        assert!(names.contains(&"b.docx".to_string()));
+        assert_eq!(skipped2, 0);
+    }
+
+    #[test]
+    fn only_will_change_rows_reach_execution() {
+        let dir = Tmp::new("willchange");
+        write(dir.path(), "keep.txt");
+        write(dir.path(), "change_me.xlsx");
+        let files = vec![src(dir.path(), "keep.txt"), src(dir.path(), "change_me.xlsx")];
+        let existing = vec![existing(dir.path(), "keep.txt"), existing(dir.path(), "change_me.xlsx")];
+        let rules = RenameRules {
+            rules: vec![RenameRule { enabled: true, operation: crate::rename::RenameOperation::ChangeCase { mode: crate::rename::CaseMode::Uppercase } }],
+            ..RenameRules::default()
+        };
+        let plan = crate::rename::plan_renames(&files, &existing, &rules);
+        let will_paths: std::collections::HashSet<String> = plan.rows.iter().filter(|r| r.status == PlanStatus::WillChange).map(|r| r.path.to_ascii_lowercase()).collect();
+        let non_will_paths: std::collections::HashSet<String> = plan.rows.iter().filter(|r| r.status != PlanStatus::WillChange).map(|r| r.path.to_ascii_lowercase()).collect();
+        assert!(!will_paths.is_empty(), "expected at least one will-change row");
+        // Build execution plan from original plan: only will-change rows become steps/files.
+        let exec = rename_apply::build_execution_plan(&plan, &existing).unwrap();
+        assert_eq!(exec.files.len(), will_paths.len());
+        for f in &exec.files {
+            assert!(will_paths.contains(&f.original_path.to_ascii_lowercase()), "non-will-change row reached execution: {}", f.original_path);
+            assert!(!non_will_paths.contains(&f.original_path.to_ascii_lowercase()));
+        }
+
+        // Simulate user unchecking all will-change rows: no rows should reach execution.
+        let mut plan_for_apply = plan.clone();
+        for row in &mut plan_for_apply.rows {
+            if row.status == PlanStatus::WillChange {
+                row.status = PlanStatus::Unchanged;
+                row.reason = Some("Excluded by you (not applied).".into());
+            }
+        }
+        plan_for_apply.counts.will_change = 0;
+        let exec2 = rename_apply::build_execution_plan(&plan_for_apply, &existing).unwrap();
+        assert!(exec2.files.is_empty() && exec2.steps.is_empty(), "unchecked rows must not reach execution");
+    }
+
+    #[test]
+    fn stale_preview_is_refused_by_recheck() {
+        let dir = Tmp::new("stale");
+        write(dir.path(), "old.xlsx");
+        let files = vec![src(dir.path(), "old.xlsx")];
+        let existing = vec![existing(dir.path(), "old.xlsx")];
+        let rules = RenameRules { rules: vec![RenameRule { enabled: true, operation: crate::rename::RenameOperation::ChangeCase { mode: crate::rename::CaseMode::Uppercase } }], ..RenameRules::default() };
+        let plan = crate::rename::plan_renames(&files, &existing, &rules);
+        let exec = rename_apply::build_execution_plan(&plan, &existing).unwrap();
+        fs::write(dir.path().join("old.xlsx"), b"changed size").unwrap();
+        let err = rename_apply::recheck_plan(&exec).unwrap_err();
+        let msg = err.to_lowercase();
+        assert!(msg.contains("changed") || msg.contains("size") || msg.contains("modified"), "{err}");
+    }
+
+    #[test]
+    fn history_pruning_keeps_50_and_only_deletes_allowed() {
+        let dir = Tmp::new("prune");
+        let journal_dir = dir.path().join("journals");
+        fs::create_dir_all(&journal_dir).unwrap();
+        // Create real committed journals via the engine (so delete_journal accepts them).
+        for i in 0..55 {
+            let work = dir.path().join(format!("w{i}"));
+            fs::create_dir_all(&work).unwrap();
+            let name = format!("file{i}.xlsx");
+            fs::write(work.join(&name), b"x").unwrap();
+            let files = vec![src(&work, &name)];
+            let existing = vec![existing(&work, &name)];
+            let rules = RenameRules { rules: vec![RenameRule { enabled: true, operation: crate::rename::RenameOperation::ChangeCase { mode: crate::rename::CaseMode::Uppercase } }], ..RenameRules::default() };
+            let plan = crate::rename::plan_renames(&files, &existing, &rules);
+            let exec = rename_apply::build_execution_plan(&plan, &existing).unwrap();
+            let jpath = journal_dir.join(format!("nametwin-rename-{:03}.jsonl", i));
+            let outcome = rename_apply::apply_plan(&exec, &jpath, &crate::CancelToken::new()).unwrap();
+            assert_eq!(outcome.phase, rename_apply::JournalPhase::Committed);
+        }
+        // Add an interrupted journal (not deletable).
+        let interrupted = journal_dir.join("nametwin-rename-999.jsonl");
+        fs::write(&interrupted, "{\"type\":\"header\",\"phase\":\"applying\",\"created_unix_ms\":0}\n").unwrap();
+
+        prune_journal_history(&journal_dir, 50).unwrap();
+        let remaining = rename_apply::list_journal_files(&journal_dir).unwrap();
+        assert!(remaining.iter().any(|p| p.file_name().unwrap().to_string_lossy().contains("999")), "interrupted journal must not be deleted");
+        assert!(remaining.len() <= 51, "should keep around 50 plus undeletable interrupted; got {}", remaining.len());
+    }
+
+    #[test]
+    fn recovery_info_lists_interrupted_journal_and_leftover_temp_without_deleting() {
+        let dir = Tmp::new("recovery");
+        let journal_dir = dir.path().join("journals");
+        fs::create_dir_all(&journal_dir).unwrap();
+        let work = dir.path().join("work");
+        fs::create_dir_all(&work).unwrap();
+        // Simulate a crash mid-apply: original file was moved to a temp name, journal left as applying.
+        let temp = work.join("report.xlsx.nametwin-tmp-deadbeef.tmp");
+        fs::write(&temp, b"partial").unwrap(); // temp exists (original moved here)
+        // original no longer at original path, target not created -> interrupted mid-step
+        let original = work.join("report.xlsx");
+        let target = work.join("REPORT.XLSX");
+        let jpath = journal_dir.join("nametwin-rename-001.jsonl");
+        let journal = format!(
+            concat!(
+                "{{\"type\":\"header\",\"phase\":\"applying\",\"createdUnixMs\":0}}\n",
+                "{{\"type\":\"plan\",\"execution\":{{\"files\":[{{\"originalPath\":\"{}\",\"targetPath\":\"{}\",\"sizeBytes\":7,\"modifiedUnixMs\":0}}],\"steps\":[{{\"fileIndex\":0,\"fromPath\":\"{}\",\"toPath\":\"{}\",\"usesTemporaryName\":true}}]}}}}\n"
+            ),
+            original.to_string_lossy().replace('\\', "\\\\"),
+            target.to_string_lossy().replace('\\', "\\\\"),
+            original.to_string_lossy().replace('\\', "\\\\"),
+            temp.to_string_lossy().replace('\\', "\\\\"),
+        );
+        fs::write(&jpath, journal).unwrap();
+
+        let summary = summarize_journal(&jpath).unwrap();
+        assert!(summary.interrupted, "journal should be considered interrupted, phase={:?}", summary.phase);
+
+        let info = collect_recovery_info_from_dir(&journal_dir).unwrap();
+        assert!(info.interrupted.iter().any(|j| j.path.contains("001")), "interrupted journal should be listed: {:?}", info.interrupted.iter().map(|j| (&j.path, format!("{:?}", j.phase))).collect::<Vec<_>>());
+        assert!(info.leftover_temp_files.iter().any(|t| t.path == temp.to_string_lossy()), "leftover temp should be reported");
+        assert!(temp.exists(), "leftover temp file must never be deleted by scan/recovery info");
+        let reported = info.leftover_temp_files.iter().find(|t| t.path == temp.to_string_lossy()).unwrap();
+        assert_eq!(reported.original_name.as_deref(), Some("report.xlsx"));
     }
 }

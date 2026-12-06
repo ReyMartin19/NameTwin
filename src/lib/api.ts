@@ -72,3 +72,68 @@ export function onScanProgress(
 ): Promise<UnlistenFn> {
   return listen<ScanProgress>(SCAN_PROGRESS_EVENT, (event) => handler(event.payload))
 }
+
+import type { ExistingFile, ExecutionPlan, JournalPhase, RenameApplyResult, RenameListResult, RenamePlan, RenameRecoveryInfo, RenameRules, RenameSource } from '../types'
+
+export function renameListFiles(
+  paths: string[],
+  includeSubfolders: boolean,
+  fileTypes: 'office' | 'all',
+): Promise<RenameListResult> {
+  return invoke<RenameListResult>('rename_list_files', { paths, includeSubfolders, fileTypes })
+}
+
+export interface RenameCsvRow {
+  status: string
+  oldName: string
+  newName: string
+  folder: string
+  reason: string
+}
+
+export function exportRenameCsv(rows: RenameCsvRow[], savePath: string): Promise<void> {
+  return invoke<void>('export_rename_csv', { rows, savePath })
+}
+
+export function renamePlan(
+  files: RenameSource[],
+  existingFiles: ExistingFile[],
+  rules: RenameRules,
+): Promise<RenamePlan> {
+  return invoke<RenamePlan>('rename_plan', { files, existingFiles, rules })
+}
+
+export function renameBuildExecutionPlan(
+  plan: RenamePlan,
+  existingFiles: ExistingFile[],
+): Promise<ExecutionPlan> {
+  return invoke<ExecutionPlan>('rename_build_execution_plan', { plan, existingFiles })
+}
+
+export function renameRecheck(plan: ExecutionPlan): Promise<void> {
+  return invoke<void>('rename_recheck', { plan })
+}
+
+export function renameApply(plan: ExecutionPlan): Promise<RenameApplyResult> {
+  return invoke<RenameApplyResult>('rename_apply', { plan })
+}
+
+export function renameCancel(): Promise<boolean> {
+  return invoke<boolean>('rename_cancel')
+}
+
+export function renameRecoveryInfo(): Promise<RenameRecoveryInfo> {
+  return invoke<RenameRecoveryInfo>('rename_recovery_info')
+}
+
+export function renameRecover(journalPath: string): Promise<JournalPhase> {
+  return invoke<JournalPhase>('rename_recover', { journalPath })
+}
+
+export function renameUndo(journalPath: string): Promise<void> {
+  return invoke<void>('rename_undo', { journalPath })
+}
+
+export function renameDeleteJournal(journalPath: string): Promise<void> {
+  return invoke<void>('rename_delete_journal', { journalPath })
+}

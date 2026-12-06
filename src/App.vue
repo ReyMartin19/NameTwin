@@ -5,6 +5,7 @@ import BannerStack from './components/BannerStack.vue'
 import BatchPanel from './components/BatchPanel.vue'
 import GroupList from './components/GroupList.vue'
 import NoiseWordsDialog from './components/NoiseWordsDialog.vue'
+import RenamePanel from './components/RenamePanel.vue'
 import ResultsToolbar from './components/ResultsToolbar.vue'
 import SourcesPanel from './components/SourcesPanel.vue'
 import ThemeButton from './components/ThemeButton.vue'
@@ -23,6 +24,7 @@ import { formatCount } from './lib/format'
 import type {
   AppMode,
   Group,
+  RenameRules,
   ScanProgress,
   ScanResult,
   Settings,
@@ -45,6 +47,24 @@ const mainFolder = ref<string | null>(null)
 const noiseWords = ref<string[]>([...DEFAULT_NOISE_WORDS])
 const fuzzy = ref(false)
 const theme = ref<ThemeChoice>('light')
+
+const defaultRenameRules: RenameRules = {
+  rules: [
+    { enabled: false, operation: { type: 'changeCase', options: { mode: 'titleCase' } } },
+    { enabled: false, operation: { type: 'addText', options: { text: '', position: 'start', separator: ' ' } } },
+    { enabled: false, operation: { type: 'findReplace', options: { find: '', replacement: '', matchCase: false, wholeWord: false } } },
+    { enabled: false, operation: { type: 'removeJunk', options: { removeCopyMarkers: true, words: [...DEFAULT_NOISE_WORDS] } } },
+    { enabled: false, operation: { type: 'tidy', options: { trimEnds: true, collapseSpaces: true, underscoresToSpaces: true, commaSpacing: true, removeTrailingDotOrSpace: true } } },
+    { enabled: false, operation: { type: 'nameOrder', options: { direction: 'lastFirstToFirstLast' } } },
+    { enabled: false, operation: { type: 'lowercaseExtension' } },
+  ],
+  keepAsWritten: [],
+  lowercaseParticles: false,
+  particles: ['al', 'ap', 'da', 'de', 'de la', 'del', 'di', 'du', 'el', 'la', 'le', 'van', 'von'],
+}
+const renameFolders = ref<string[]>([])
+const renameRules = ref<RenameRules>(structuredClone(defaultRenameRules))
+const renameBusy = ref(false)
 
 const scanning = ref(false)
 const progress = ref<ScanProgress>({ filesSeen: 0, foldersVisited: 0, phase: 'main' })
@@ -86,6 +106,8 @@ function currentSettings(): Settings {
     fuzzy: fuzzy.value,
     theme: theme.value,
     mainFolder: mainFolder.value,
+    renameFolders: renameFolders.value,
+    renameRules: renameRules.value,
   }
 }
 
@@ -98,7 +120,7 @@ async function persist() {
   }
 }
 
-watch([folders, noiseWords, fuzzy, theme, mainFolder], persist, { deep: true })
+watch([folders, noiseWords, fuzzy, theme, mainFolder, renameFolders, renameRules], persist, { deep: true })
 
 /* ---------- mode ---------- */
 
@@ -428,6 +450,10 @@ onMounted(async () => {
     noiseWords.value = saved.noiseWords ?? [...DEFAULT_NOISE_WORDS]
     fuzzy.value = saved.fuzzy ?? false
     theme.value = saved.theme === 'dark' ? 'dark' : 'light'
+    renameFolders.value = saved.renameFolders ?? []
+    if (saved.renameRules) {
+      renameRules.value = saved.renameRules
+    }
     applyTheme()
   } catch (e) {
     console.error('could not load settings', e)
@@ -496,6 +522,20 @@ onBeforeUnmount(() => {
             <span>Batch</span>
             <span v-if="mode === 'batch'" class="active-dot" aria-hidden="true"></span>
           </button>
+          <button
+            type="button"
+            class="mode"
+            :class="{ active: mode === 'rename' }"
+            :aria-pressed="mode === 'rename'"
+            @click="onModeChange('rename')"
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="m3 11.8-.6 2.2 2.2-.6L13 5l-1.6-1.6z" />
+              <path d="m10.5 3.9 1.6 1.6M2.5 14.5h11" />
+            </svg>
+            <span>Rename</span>
+            <span v-if="mode === 'rename'" class="active-dot" aria-hidden="true"></span>
+          </button>
         </div>
       </nav>
 
@@ -505,7 +545,7 @@ onBeforeUnmount(() => {
             <rect x="4" y="7" width="8" height="6.5" rx="1.2" />
             <path d="M5.7 7V5a2.3 2.3 0 0 1 4.6 0v2" />
           </svg>
-          Your files stay unchanged
+          Only Rename can rename files. Duplicates and Batch are read-only.
         </p>
         <div class="theme-control">
           <span class="appearance-label">
@@ -593,83 +633,85 @@ onBeforeUnmount(() => {
               <p>Add a folder and press Scan to find files that share a name.</p>
             </div>
 
-            <template v-else>
-              <ResultsToolbar
-                :tabs="duplicateTabs"
-                :active-tab="activeDuplicateTab"
-                :stats="[]"
-                :search="search"
-                :type-filter="typeFilter"
-                :sort-mode="sortMode"
-                :show-only-newer-control="false"
-                :show-only-newer="false"
-                :can-export="canExport"
-                :exporting="exporting"
-                :busy="scanning"
-                :filtered-note="filteredNote"
-                @update:search="search = $event"
-                @update:type-filter="typeFilter = $event"
-                @update:sort-mode="sortMode = $event"
-                @update:active-tab="activeDuplicateTab = $event"
-                @export="exportResults"
-              />
-
-              <main class="results">
-                <p v-if="activeDuplicateTab === 'duplicate' && totalGroupCount === 0" class="empty-state">
-                  No duplicates found
-                </p>
-                <p
-                  v-else-if="activeDuplicateTab === 'duplicate' && totalGroupCount > 0 && exactGroups.length === 0"
-                  class="empty-state"
-                >
-                  No duplicate groups match the current filters.
-                </p>
-                <GroupList
-                  v-else-if="activeDuplicateTab === 'duplicate' && totalGroupCount > 0 && exactGroups.length > 0"
-                  :key="activeDuplicateTab"
-                  section="exact"
-                  :exact-groups="exactGroups"
-                  :possible-groups="[]"
+            <Transition v-else name="results-reveal">
+              <div class="results-content">
+                <ResultsToolbar
+                  :tabs="duplicateTabs"
+                  :active-tab="activeDuplicateTab"
+                  :stats="[]"
+                  :search="search"
+                  :type-filter="typeFilter"
+                  :sort-mode="sortMode"
+                  :show-only-newer-control="false"
+                  :show-only-newer="false"
+                  :can-export="canExport"
+                  :exporting="exporting"
                   :busy="scanning"
-                  :scroll-top="duplicateScroll[activeDuplicateTab] || 0"
-                  @update:scroll-top="duplicateScroll[activeDuplicateTab] = $event"
-                  @open="onOpen"
-                  @reveal="onReveal"
-                  @copied="onCopied"
-                  @copy-failed="onCopyFailed"
+                  :filtered-note="filteredNote"
+                  @update:search="search = $event"
+                  @update:type-filter="typeFilter = $event"
+                  @update:sort-mode="sortMode = $event"
+                  @update:active-tab="activeDuplicateTab = $event"
+                  @export="exportResults"
                 />
 
-                <p
-                  v-else-if="activeDuplicateTab === 'possible' && possibleGroups.length === 0"
-                  class="empty-state"
-                >
-                  No possible groups. Turn on fuzzy matching and scan again to look for near-matches.
-                </p>
-                <GroupList
-                  v-else-if="activeDuplicateTab === 'possible' && possibleGroups.length > 0"
-                  :key="activeDuplicateTab"
-                  section="possible"
-                  :exact-groups="[]"
-                  :possible-groups="possibleGroups"
-                  :busy="scanning"
-                  :scroll-top="duplicateScroll[activeDuplicateTab] || 0"
-                  @update:scroll-top="duplicateScroll[activeDuplicateTab] = $event"
-                  @open="onOpen"
-                  @reveal="onReveal"
-                  @copied="onCopied"
-                  @copy-failed="onCopyFailed"
-                />
+                <main class="results">
+                  <p v-if="activeDuplicateTab === 'duplicate' && totalGroupCount === 0" class="empty-state">
+                    No duplicates found
+                  </p>
+                  <p
+                    v-else-if="activeDuplicateTab === 'duplicate' && totalGroupCount > 0 && exactGroups.length === 0"
+                    class="empty-state"
+                  >
+                    No duplicate groups match the current filters.
+                  </p>
+                  <GroupList
+                    v-else-if="activeDuplicateTab === 'duplicate' && totalGroupCount > 0 && exactGroups.length > 0"
+                    :key="activeDuplicateTab"
+                    section="exact"
+                    :exact-groups="exactGroups"
+                    :possible-groups="[]"
+                    :busy="scanning"
+                    :scroll-top="duplicateScroll[activeDuplicateTab] || 0"
+                    @update:scroll-top="duplicateScroll[activeDuplicateTab] = $event"
+                    @open="onOpen"
+                    @reveal="onReveal"
+                    @copied="onCopied"
+                    @copy-failed="onCopyFailed"
+                  />
 
-                <p v-else-if="activeDuplicateTab === 'unparsed' && unparsedFiles.length === 0" class="empty-state">
-                  No unparsed names found.
-                </p>
-                <UnparsedList
-                  v-else-if="activeDuplicateTab === 'unparsed' && unparsedFiles.length > 0"
-                  :files="unparsedFiles"
-                  class="unparsed-area"
-                />
-              </main>
-            </template>
+                  <p
+                    v-else-if="activeDuplicateTab === 'possible' && possibleGroups.length === 0"
+                    class="empty-state"
+                  >
+                    No possible groups. Turn on fuzzy matching and scan again to look for near-matches.
+                  </p>
+                  <GroupList
+                    v-else-if="activeDuplicateTab === 'possible' && possibleGroups.length > 0"
+                    :key="activeDuplicateTab"
+                    section="possible"
+                    :exact-groups="[]"
+                    :possible-groups="possibleGroups"
+                    :busy="scanning"
+                    :scroll-top="duplicateScroll[activeDuplicateTab] || 0"
+                    @update:scroll-top="duplicateScroll[activeDuplicateTab] = $event"
+                    @open="onOpen"
+                    @reveal="onReveal"
+                    @copied="onCopied"
+                    @copy-failed="onCopyFailed"
+                  />
+
+                  <p v-else-if="activeDuplicateTab === 'unparsed' && unparsedFiles.length === 0" class="empty-state">
+                    No unparsed names found.
+                  </p>
+                  <UnparsedList
+                    v-else-if="activeDuplicateTab === 'unparsed' && unparsedFiles.length > 0"
+                    :files="unparsedFiles"
+                    class="unparsed-area"
+                  />
+                </main>
+              </div>
+            </Transition>
           </section>
       </section>
 
@@ -707,6 +749,22 @@ onBeforeUnmount(() => {
             />
           </template>
         </BatchPanel>
+      </section>
+
+      <section class="rename-view" v-show="mode === 'rename'">
+        <header class="page-heading">
+          <h1>Rename</h1>
+          <p>Preview rule-based renames, then apply them safely. Real files change only here.</p>
+        </header>
+        <RenamePanel
+          :busy="renameBusy"
+          :folders="renameFolders"
+          :rules="renameRules"
+          :active="mode === 'rename'"
+          @update:folders="renameFolders = $event"
+          @update:rules="renameRules = $event"
+          @busy-change="renameBusy = $event"
+        />
       </section>
 
       <NoiseWordsDialog
@@ -750,7 +808,8 @@ onBeforeUnmount(() => {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .brand-zone {
@@ -948,16 +1007,9 @@ onBeforeUnmount(() => {
   }
 }
 
-.duplicate-view {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  padding: 22px 30px 18px 2px;
-}
-
-.batch-view {
+.duplicate-view,
+.batch-view,
+.rename-view {
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -980,6 +1032,31 @@ onBeforeUnmount(() => {
 
 .page-heading p {
   margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.rename-placeholder {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  place-items: center;
+  margin-top: 16px;
+  padding: 24px;
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  background: var(--panel-bg);
+  text-align: center;
+}
+
+.rename-placeholder h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.rename-placeholder p {
+  margin: 5px 0 0;
   color: var(--text-muted);
   font-size: 13px;
 }
@@ -1058,6 +1135,28 @@ onBeforeUnmount(() => {
   border-radius: 10px;
   background: var(--panel-bg);
   text-align: center;
+}
+
+.results-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.results-reveal-enter-active {
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
+}
+
+.results-reveal-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .results-reveal-enter-active {
+    transition: none;
+  }
 }
 
 .empty-results-icon {
@@ -1165,7 +1264,8 @@ onBeforeUnmount(() => {
   }
 
   .duplicate-view,
-  .batch-view {
+  .batch-view,
+  .rename-view {
     padding: 18px 16px 14px;
   }
 }
@@ -1177,7 +1277,8 @@ onBeforeUnmount(() => {
   }
 
   .duplicate-view,
-  .batch-view {
+  .batch-view,
+  .rename-view {
     padding-top: 14px;
     padding-bottom: 10px;
   }

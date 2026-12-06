@@ -373,7 +373,7 @@ const fuzzyHint = computed(() =>
   display: inline-flex;
   align-items: center;
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
 }
 

@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::normalize::DEFAULT_NOISE_WORDS;
+use crate::rename::RenameRules;
 
 /// File name of the settings document inside the app data directory.
 pub const SETTINGS_FILE: &str = "settings.json";
@@ -19,6 +20,10 @@ pub struct Settings {
     /// The cleaned folder the batch check compares against, remembered between
     /// launches. `None` until the user picks one.
     pub main_folder: Option<String>,
+    /// Folders selected in the Rename section (persisted separately).
+    pub rename_folders: Vec<String>,
+    /// Rename rule setup (rules off by default in a fresh install).
+    pub rename_rules: RenameRules,
 }
 
 impl Default for Settings {
@@ -32,6 +37,8 @@ impl Default for Settings {
             fuzzy: false,
             theme: "system".to_string(),
             main_folder: None,
+            rename_folders: Vec::new(),
+            rename_rules: RenameRules::default(),
         }
     }
 }
@@ -107,6 +114,8 @@ mod tests {
             fuzzy: true,
             theme: "dark".into(),
             main_folder: Some("C:\\main".into()),
+            rename_folders: vec!["C:\\rename".into()],
+            rename_rules: crate::rename::RenameRules::default(),
         };
 
         settings.save(&dir.0).unwrap();

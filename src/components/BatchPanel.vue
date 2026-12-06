@@ -440,30 +440,31 @@ const phaseLabel = computed(() =>
         <p>Choose the main folder, add a batch folder, then press Check batch to compare file names.</p>
       </div>
 
-      <template v-else>
-        <ResultsToolbar
-          :tabs="batchTabs"
-          :active-tab="activeBatchTab"
-          :stats="[]"
-          :search="search"
-          :type-filter="typeFilter"
-          :sort-mode="sortMode"
-          :show-only-newer-control="true"
-          :show-only-newer="onlyNewer"
-          :can-export="canExport"
-          :exporting="exporting"
-          :busy="scanning"
-          :filtered-note="filteredNote"
-          @update:search="search = $event"
-          @update:type-filter="typeFilter = $event"
-          @update:sort-mode="sortMode = $event"
-          @update:show-only-newer="onlyNewer = $event"
-          @update:active-tab="activeBatchTab = $event as 'match' | 'possible' | 'not-in-main' | 'unparsed'"
-          @export="exportResults"
-        />
+      <Transition v-else name="results-reveal">
+        <div class="results-content">
+          <ResultsToolbar
+            :tabs="batchTabs"
+            :active-tab="activeBatchTab"
+            :stats="[]"
+            :search="search"
+            :type-filter="typeFilter"
+            :sort-mode="sortMode"
+            :show-only-newer-control="true"
+            :show-only-newer="onlyNewer"
+            :can-export="canExport"
+            :exporting="exporting"
+            :busy="scanning"
+            :filtered-note="filteredNote"
+            @update:search="search = $event"
+            @update:type-filter="typeFilter = $event"
+            @update:sort-mode="sortMode = $event"
+            @update:show-only-newer="onlyNewer = $event"
+            @update:active-tab="activeBatchTab = $event as 'match' | 'possible' | 'not-in-main' | 'unparsed'"
+            @export="exportResults"
+          />
 
-        <div class="results">
-          <div class="list-area">
+          <div class="results">
+            <div class="list-area">
             <p v-if="activeBatchTab === 'match' && totalGroupCount === 0" class="empty-state">
               Every new file already matches a main file
             </p>
@@ -532,9 +533,10 @@ const phaseLabel = computed(() =>
               :files="unparsedFiles"
               class="unparsed-area"
             />
+            </div>
           </div>
         </div>
-      </template>
+      </Transition>
     </section>
   </div>
 </template>
@@ -621,6 +623,28 @@ const phaseLabel = computed(() =>
   border-radius: 10px;
   background: var(--panel-bg);
   text-align: center;
+}
+
+.results-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.results-reveal-enter-active {
+  transition: opacity 180ms ease-out, transform 180ms ease-out;
+}
+
+.results-reveal-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .results-reveal-enter-active {
+    transition: none;
+  }
 }
 
 .empty-results-icon {

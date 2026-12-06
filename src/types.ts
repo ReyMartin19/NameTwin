@@ -83,9 +83,46 @@ export interface ScanProgress {
   phase: ScanPhase
 }
 
-export type AppMode = 'duplicates' | 'batch'
+export type AppMode = 'duplicates' | 'batch' | 'rename'
 
 export type ThemeChoice = 'light' | 'dark'
+
+export type CaseMode = 'titleCase' | 'uppercase' | 'lowercase' | 'sentenceCase'
+export type TextPosition = 'start' | 'end'
+export type NameOrderDirection = 'lastFirstToFirstLast' | 'firstLastToLastFirst'
+
+export type RenameOperation =
+  | { type: 'changeCase'; options: { mode: CaseMode } }
+  | { type: 'addText'; options: { text: string; position: TextPosition; separator: string } }
+  | {
+      type: 'findReplace'
+      options: { find: string; replacement: string; matchCase: boolean; wholeWord: boolean }
+    }
+  | { type: 'removeJunk'; options: { removeCopyMarkers: boolean; words: string[] } }
+  | {
+      type: 'tidy'
+      options: {
+        trimEnds: boolean
+        collapseSpaces: boolean
+        underscoresToSpaces: boolean
+        commaSpacing: boolean
+        removeTrailingDotOrSpace: boolean
+      }
+    }
+  | { type: 'nameOrder'; options: { direction: NameOrderDirection } }
+  | { type: 'lowercaseExtension' }
+
+export interface RenameRule {
+  enabled: boolean
+  operation: RenameOperation
+}
+
+export interface RenameRules {
+  rules: RenameRule[]
+  keepAsWritten: string[]
+  lowercaseParticles: boolean
+  particles: string[]
+}
 
 export interface Settings {
   folders: string[]
@@ -94,6 +131,123 @@ export interface Settings {
   theme: ThemeChoice
   /** The cleaned folder the batch check compares against. */
   mainFolder?: string | null
+  renameFolders?: string[]
+  renameRules?: RenameRules
+}
+
+export interface RenameSource {
+  path: string
+  folder: string
+  name: string
+  sizeBytes: number
+  modifiedUnixMs: number
+}
+
+export interface RenameListResult {
+  files: RenameSource[]
+  skippedUnsupported: number
+}
+
+export interface ExistingFile {
+  path: string
+  folder: string
+  name: string
+}
+
+export type PlanStatus = 'willChange' | 'unchanged' | 'conflict' | 'problem'
+
+export interface PlannedRename {
+  path: string
+  folder: string
+  oldName: string
+  newName: string
+  sizeBytes: number
+  modifiedUnixMs: number
+  status: PlanStatus
+  reason?: string | null
+  lowConfidence: boolean
+}
+
+export interface PlanCounts {
+  willChange: number
+  unchanged: number
+  conflicts: number
+  problems: number
+}
+
+export interface RenamePlan {
+  rows: PlannedRename[]
+  counts: PlanCounts
+}
+
+export interface ExecutionStep {
+  fileIndex: number
+  fromPath: string
+  toPath: string
+  usesTemporaryName: boolean
+}
+
+export interface PlannedFileMove {
+  originalPath: string
+  targetPath: string
+  sizeBytes: number
+  modifiedUnixMs: number
+}
+
+export interface ExecutionPlan {
+  files: PlannedFileMove[]
+  steps: ExecutionStep[]
+}
+
+export type JournalPhase =
+  | 'applying'
+  | 'recovering'
+  | 'committed'
+  | 'undoing'
+  | 'undone'
+  | 'rolledBack'
+  | 'canceled'
+  | 'completedWithFailures'
+
+export interface ApplyFailure {
+  fileIndex: number
+  sourcePath: string
+  targetPath: string
+  message: string
+}
+
+export interface RenameApplyResult {
+  journalPath: string
+  phase: JournalPhase
+  renamed: number
+  failed: number
+  skipped: number
+  failures: ApplyFailure[]
+}
+
+export interface JournalSummary {
+  path: string
+  phase: JournalPhase
+  renamed: number
+  failed: number
+  skipped: number
+  failures: ApplyFailure[]
+  interrupted: boolean
+  folders: string[]
+}
+
+export interface LeftoverTempFile {
+  path: string
+  folder: string
+  originalName?: string | null
+  originalPath?: string | null
+  journalPath?: string | null
+}
+
+export interface RenameRecoveryInfo {
+  interrupted: JournalSummary[]
+  leftoverTempFiles: LeftoverTempFile[]
+  history: JournalSummary[]
 }
 
 export const SCAN_PROGRESS_EVENT = 'scan-progress'

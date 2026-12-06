@@ -30,6 +30,8 @@ strsim = "0.11"
 csv = "1"
 time = { version = "0.3", features = ["formatting", "parsing", "local-offset", "macros"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem"] }
 
 # Release build settings. Debug is deliberately left at its defaults so that
 # `cargo run` stays fast to build and keeps a usable backtrace.
