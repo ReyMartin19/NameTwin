@@ -727,8 +727,9 @@ onBeforeUnmount(() => {
 <style scoped>
 .app {
   display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
+  grid-template-columns: 224px minmax(0, 1fr);
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background: var(--page-bg);
 }
@@ -737,8 +738,10 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  margin: 12px;
   padding: 18px 14px 18px;
-  border-right: 1px solid var(--panel-border);
+  border: 1px solid var(--panel-border);
+  border-radius: 14px;
   background: var(--panel-bg);
 }
 
@@ -951,7 +954,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 22px 30px 18px;
+  padding: 22px 30px 18px 2px;
 }
 
 .batch-view {
@@ -960,7 +963,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 22px 30px 18px;
+  padding: 22px 30px 18px 2px;
 }
 
 .page-heading {
@@ -1129,11 +1132,12 @@ onBeforeUnmount(() => {
 
 @media (max-width: 760px) {
   .app {
-    grid-template-columns: 64px minmax(0, 1fr);
+    grid-template-columns: 80px minmax(0, 1fr);
   }
 
   .sidebar {
     align-items: center;
+    margin: 8px;
     padding-right: 8px;
     padding-left: 8px;
   }
@@ -1163,6 +1167,23 @@ onBeforeUnmount(() => {
   .duplicate-view,
   .batch-view {
     padding: 18px 16px 14px;
+  }
+}
+
+@media (max-height: 720px) {
+  .sidebar {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+
+  .duplicate-view,
+  .batch-view {
+    padding-top: 14px;
+    padding-bottom: 10px;
+  }
+
+  .page-heading h1 {
+    font-size: 30px;
   }
 }
 
