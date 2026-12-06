@@ -81,13 +81,15 @@ const typeFilter = ref<TypeFilter>('all')
 const sortMode = ref<SortMode>('name')
 
 const noiseDialogOpen = ref(false)
-const duplicatesTourOpen = ref(false)
-const duplicatesTourStep = ref(0)
+type TourId = 'duplicates' | 'batch' | 'rename-setup' | 'rename-rules' | 'rename-preview'
+const activeTour = ref<TourId | null>(null)
+const tourStep = ref(0)
 const duplicatesTourTrigger = ref<HTMLButtonElement | null>(null)
-const duplicatesTourPopover = ref<HTMLElement | null>(null)
-const duplicatesTourNextButton = ref<HTMLButtonElement | null>(null)
-const duplicatesTourSpotlight = ref<{ top: number; left: number; right: number; bottom: number } | null>(null)
-const duplicatesTourPosition = ref({ left: 16, top: 16 })
+const batchTourTrigger = ref<HTMLButtonElement | null>(null)
+const tourPopover = ref<HTMLElement | null>(null)
+const tourNextButton = ref<HTMLButtonElement | null>(null)
+const tourSpotlight = ref<{ top: number; left: number; right: number; bottom: number } | null>(null)
+const tourPosition = ref({ left: 16, top: 16 })
 
 const duplicatesTourSteps = [
   {
@@ -112,7 +114,100 @@ const duplicatesTourSteps = [
   },
 ] as const
 
-const currentDuplicatesTourStep = computed(() => duplicatesTourSteps[duplicatesTourStep.value])
+const batchTourSteps = [
+  {
+    title: 'Choose the main folder',
+    target: '.sources.batch-source .batch-col:first-child .source-btn',
+    description: 'Select the folder with the existing files you want to compare against.',
+  },
+  {
+    title: 'Add batch folders',
+    target: '.sources.batch-source .batch-col:last-child .source-btn',
+    description: 'Add one or more folders containing the new files to check against the main folder.',
+  },
+  {
+    title: 'Choose matching options',
+    target: '.sources.batch-source .fuzzy-control',
+    description: 'Exact matching is always available. Turn on Fuzzy to include near-matches, and adjust Noise words to ignore common words in file names.',
+  },
+  {
+    title: 'Check the batch',
+    target: '.sources.batch-source .primary-action',
+    description: 'Press Check batch to compare file names. You can cancel while the check is running.',
+  },
+  {
+    title: 'Review your results',
+    target: '.batch-results .results-heading',
+    description: 'Browse matches, possible matches, files not in the main folder, and unparsed names. Search, sort, or export the results.',
+  },
+] as const
+
+const renameSetupTourSteps = [
+  {
+    title: 'Choose file types',
+    target: '.folders-card .setup-file-types',
+    description: 'Choose Excel and Word files only, or include all file types in the preview.',
+  },
+  {
+    title: 'Add folders',
+    target: '.folders-card .setup-folder-picker',
+    description: 'Add one or more folders. Folder chips show the selected folder names; remove a folder with ×.',
+  },
+  {
+    title: 'Check the file counts',
+    target: '.folders-card .setup-stats',
+    description: 'These counts summarize the loaded files and preview outcomes, including conflicts and problems.',
+  },
+] as const
+
+const renameRulesTourSteps = [
+  {
+    title: 'Enable a rule',
+    target: '.rules-card .rule-first .rule-toggle',
+    description: 'Rules are off until enabled. Turn on only the changes you want applied to file names.',
+  },
+  {
+    title: 'Configure its options',
+    target: '.rules-card .rule-first .rule-options',
+    description: 'Each rule has its own settings. For example, choose the casing style here.',
+  },
+  {
+    title: 'Set rule order',
+    target: '.rules-card .rule-order',
+    description: 'Use the arrow buttons to reorder rules. Each enabled rule is applied in the displayed order.',
+  },
+] as const
+
+const renamePreviewTourSteps = [
+  {
+    title: 'Preview or history',
+    target: '.preview-card .tabs',
+    description: 'Switch between the proposed rename preview and previous rename batches.',
+  },
+  {
+    title: 'Filter the preview',
+    target: '.preview-card .preview-filters',
+    description: 'Search, filter by status, and sort the proposed file names.',
+  },
+  {
+    title: 'Review and apply',
+    target: '.preview-card .preview-actions',
+    description: 'Only checked “Will change” rows are applied. Refresh to detect external file changes, or export the preview.',
+  },
+] as const
+
+const currentTourSteps = computed(() =>
+  activeTour.value === 'batch'
+    ? batchTourSteps
+    : activeTour.value === 'rename-setup'
+      ? renameSetupTourSteps
+      : activeTour.value === 'rename-rules'
+        ? renameRulesTourSteps
+        : activeTour.value === 'rename-preview'
+          ? renamePreviewTourSteps
+          : duplicatesTourSteps,
+)
+const currentTourStep = computed(() => currentTourSteps.value[tourStep.value])
 
 let unlisten: (() => void) | null = null
 let settingsReady = false
@@ -163,11 +258,13 @@ function onModeChange(next: AppMode) {
   exportedPath.value = ''
 }
 
-function updateDuplicatesTourPosition() {
-  const selector = currentDuplicatesTourStep.value.target
+function updateTourPosition() {
+  const step = currentTourStep.value
+  if (!step) return
+  const selector = step.target
   const target = document.querySelector<HTMLElement>(selector)
   if (!target) {
-    duplicatesTourSpotlight.value = null
+    tourSpotlight.value = null
     return
   }
 
@@ -177,10 +274,10 @@ function updateDuplicatesTourPosition() {
   const top = Math.max(0, rect.top - padding)
   const right = Math.min(window.innerWidth, rect.right + padding)
   const bottom = Math.min(window.innerHeight, rect.bottom + padding)
-  duplicatesTourSpotlight.value = { top, left, right, bottom }
+  tourSpotlight.value = { top, left, right, bottom }
 
   const popoverWidth = Math.min(360, window.innerWidth - 32)
-  const popoverHeight = duplicatesTourPopover.value?.offsetHeight ?? 210
+  const popoverHeight = tourPopover.value?.offsetHeight ?? 210
   const belowTop = bottom + 12
   const nextTop = belowTop + popoverHeight <= window.innerHeight - 16
     ? belowTop
@@ -189,42 +286,47 @@ function updateDuplicatesTourPosition() {
     Math.max(16, rect.left),
     Math.max(16, window.innerWidth - popoverWidth - 16),
   )
-  duplicatesTourPosition.value = { left: nextLeft, top: nextTop }
+  tourPosition.value = { left: nextLeft, top: nextTop }
 }
 
-async function showDuplicatesTourStep() {
+async function showTourStep() {
   await nextTick()
-  const target = document.querySelector<HTMLElement>(currentDuplicatesTourStep.value.target)
+  const step = currentTourStep.value
+  if (!step) return
+  const target = document.querySelector<HTMLElement>(step.target)
   target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
-  updateDuplicatesTourPosition()
+  updateTourPosition()
   await nextTick()
-  duplicatesTourNextButton.value?.focus()
+  tourNextButton.value?.focus()
 }
 
-async function openDuplicatesTour() {
-  duplicatesTourStep.value = 0
-  duplicatesTourOpen.value = true
-  window.addEventListener('resize', updateDuplicatesTourPosition)
-  window.addEventListener('scroll', updateDuplicatesTourPosition, true)
-  await showDuplicatesTourStep()
+async function openTour(tour: TourId) {
+  activeTour.value = tour
+  tourStep.value = 0
+  window.addEventListener('resize', updateTourPosition)
+  window.addEventListener('scroll', updateTourPosition, true)
+  await showTourStep()
 }
 
-async function closeDuplicatesTour() {
-  window.removeEventListener('resize', updateDuplicatesTourPosition)
-  window.removeEventListener('scroll', updateDuplicatesTourPosition, true)
-  duplicatesTourOpen.value = false
-  duplicatesTourSpotlight.value = null
+async function closeTour() {
+  const tour = activeTour.value
+  window.removeEventListener('resize', updateTourPosition)
+  window.removeEventListener('scroll', updateTourPosition, true)
+  activeTour.value = null
+  tourSpotlight.value = null
   await nextTick()
-  duplicatesTourTrigger.value?.focus()
+  if (tour === 'batch') batchTourTrigger.value?.focus()
+  else if (tour === 'duplicates') duplicatesTourTrigger.value?.focus()
+  else document.querySelector<HTMLButtonElement>(`[data-tour-trigger="${tour}"]`)?.focus()
 }
 
-function moveDuplicatesTour() {
-  if (duplicatesTourStep.value >= duplicatesTourSteps.length - 1) {
-    void closeDuplicatesTour()
+function moveTour() {
+  if (tourStep.value >= currentTourSteps.value.length - 1) {
+    void closeTour()
     return
   }
-  duplicatesTourStep.value++
-  void showDuplicatesTourStep()
+  tourStep.value++
+  void showTourStep()
 }
 
 /* ---------- banners ---------- */
@@ -661,9 +763,8 @@ onBeforeUnmount(() => {
           <header class="page-heading">
             <div class="page-heading-title">
               <h1>Duplicates</h1>
-              <button ref="duplicatesTourTrigger" type="button" class="btn small" aria-label="Take the Duplicates guided tour" @click="openDuplicatesTour">How?</button>
+              <button ref="duplicatesTourTrigger" type="button" class="btn small" aria-label="Take the Duplicates guided tour" @click="openTour('duplicates')">?</button>
             </div>
-            <p>Find files that share the same name across your folders.</p>
           </header>
 
           <SourcesPanel
@@ -816,8 +917,10 @@ onBeforeUnmount(() => {
 
       <section class="batch-view" v-show="mode === 'batch'">
         <header class="page-heading">
-          <h1>Batch</h1>
-          <p>Compare new folders against a main folder.</p>
+          <div class="page-heading-title">
+            <h1>Batch</h1>
+            <button ref="batchTourTrigger" type="button" class="btn small" aria-label="Take the Batch guided tour" @click="openTour('batch')">?</button>
+          </div>
         </header>
 
         <BatchPanel
@@ -859,6 +962,7 @@ onBeforeUnmount(() => {
           @update:folders="renameFolders = $event"
           @update:rules="renameRules = $event"
           @busy-change="renameBusy = $event"
+          @guide="openTour"
         />
       </section>
 
@@ -870,57 +974,57 @@ onBeforeUnmount(() => {
         @save="noiseWords = $event; noiseDialogOpen = false"
       />
 
-      <div v-if="duplicatesTourOpen" class="tour-layer" @keydown.esc.stop.prevent="closeDuplicatesTour">
-        <template v-if="duplicatesTourSpotlight">
+      <div v-if="activeTour" class="tour-layer" @keydown.esc.stop.prevent="closeTour">
+        <template v-if="tourSpotlight">
           <div
             class="tour-shade"
-            :style="{ left: '0', top: '0', width: '100vw', height: `${duplicatesTourSpotlight.top}px` }"
+            :style="{ left: '0', top: '0', width: '100vw', height: `${tourSpotlight.top}px` }"
             aria-hidden="true"
-            @click="closeDuplicatesTour"
+            @click="closeTour"
           ></div>
           <div
             class="tour-shade"
-            :style="{ left: '0', top: `${duplicatesTourSpotlight.top}px`, width: `${duplicatesTourSpotlight.left}px`, height: `${duplicatesTourSpotlight.bottom - duplicatesTourSpotlight.top}px` }"
+            :style="{ left: '0', top: `${tourSpotlight.top}px`, width: `${tourSpotlight.left}px`, height: `${tourSpotlight.bottom - tourSpotlight.top}px` }"
             aria-hidden="true"
-            @click="closeDuplicatesTour"
+            @click="closeTour"
           ></div>
           <div
             class="tour-shade"
-            :style="{ left: `${duplicatesTourSpotlight.right}px`, top: `${duplicatesTourSpotlight.top}px`, width: `calc(100vw - ${duplicatesTourSpotlight.right}px)`, height: `${duplicatesTourSpotlight.bottom - duplicatesTourSpotlight.top}px` }"
+            :style="{ left: `${tourSpotlight.right}px`, top: `${tourSpotlight.top}px`, width: `calc(100vw - ${tourSpotlight.right}px)`, height: `${tourSpotlight.bottom - tourSpotlight.top}px` }"
             aria-hidden="true"
-            @click="closeDuplicatesTour"
+            @click="closeTour"
           ></div>
           <div
             class="tour-shade"
-            :style="{ left: '0', top: `${duplicatesTourSpotlight.bottom}px`, width: '100vw', height: `calc(100dvh - ${duplicatesTourSpotlight.bottom}px)` }"
+            :style="{ left: '0', top: `${tourSpotlight.bottom}px`, width: '100vw', height: `calc(100dvh - ${tourSpotlight.bottom}px)` }"
             aria-hidden="true"
-            @click="closeDuplicatesTour"
+            @click="closeTour"
           ></div>
           <div
             class="tour-spotlight"
-            :style="{ left: `${duplicatesTourSpotlight.left}px`, top: `${duplicatesTourSpotlight.top}px`, width: `${duplicatesTourSpotlight.right - duplicatesTourSpotlight.left}px`, height: `${duplicatesTourSpotlight.bottom - duplicatesTourSpotlight.top}px` }"
+            :style="{ left: `${tourSpotlight.left}px`, top: `${tourSpotlight.top}px`, width: `${tourSpotlight.right - tourSpotlight.left}px`, height: `${tourSpotlight.bottom - tourSpotlight.top}px` }"
             aria-hidden="true"
           ></div>
         </template>
         <section
-          ref="duplicatesTourPopover"
+          ref="tourPopover"
           class="tour-popover"
-          :style="{ left: `${duplicatesTourPosition.left}px`, top: `${duplicatesTourPosition.top}px` }"
+          :style="{ left: `${tourPosition.left}px`, top: `${tourPosition.top}px` }"
           role="region"
-          aria-label="Duplicates guided tour"
+          :aria-label="`${activeTour === 'batch' ? 'Batch' : activeTour.startsWith('rename-') ? 'Rename' : 'Duplicates'} guided tour`"
           aria-live="polite"
         >
           <div class="tour-heading">
-            <span class="tour-progress">Step {{ duplicatesTourStep + 1 }} of {{ duplicatesTourSteps.length }}</span>
-            <button type="button" class="tour-close" aria-label="Close guided tour" @click="closeDuplicatesTour">×</button>
+            <span class="tour-progress">Step {{ tourStep + 1 }} of {{ currentTourSteps.length }}</span>
+            <button type="button" class="tour-close" aria-label="Close guided tour" @click="closeTour">×</button>
           </div>
-          <h2 class="tour-title">{{ currentDuplicatesTourStep.title }}</h2>
-          <p class="tour-description">{{ currentDuplicatesTourStep.description }}</p>
+          <h2 class="tour-title">{{ currentTourStep.title }}</h2>
+          <p class="tour-description">{{ currentTourStep.description }}</p>
           <footer class="tour-actions">
-            <button type="button" class="btn secondary" @click="closeDuplicatesTour">Skip tour</button>
+            <button type="button" class="btn secondary" @click="closeTour">Skip tour</button>
             <div class="tour-spacer"></div>
-            <button ref="duplicatesTourNextButton" type="button" class="btn primary" @click="moveDuplicatesTour">
-              {{ duplicatesTourStep === duplicatesTourSteps.length - 1 ? 'Done' : 'Next' }}
+            <button ref="tourNextButton" type="button" class="btn primary" @click="moveTour">
+              {{ tourStep === currentTourSteps.length - 1 ? 'Done' : 'Next' }}
             </button>
           </footer>
         </section>
@@ -1189,6 +1293,7 @@ onBeforeUnmount(() => {
 .page-heading-title {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 12px;
 }
 

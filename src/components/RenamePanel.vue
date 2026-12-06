@@ -41,6 +41,7 @@ const emit = defineEmits<{
   (e: 'update:rules', value: RenameRules): void
   (e: 'update:folders', value: string[]): void
   (e: 'busy-change', value: boolean): void
+  (e: 'guide', value: 'rename-setup' | 'rename-rules' | 'rename-preview'): void
 }>()
 
 function cloneRules<T>(v: T): T { return JSON.parse(JSON.stringify(v)) as T }
@@ -492,15 +493,16 @@ onBeforeUnmount(() => {
           <div class="card-heading">
             <span class="section-step">SETUP</span>
           </div>
+          <button type="button" class="btn secondary small guide-trigger" data-tour-trigger="rename-setup" aria-label="Setup guide" @click="emit('guide', 'rename-setup')">?</button>
         </div>
         <div class="options-row">
-          <select v-model="fileTypes" aria-label="File types" :disabled="applying">
+          <select class="setup-file-types" v-model="fileTypes" aria-label="File types" :disabled="applying">
             <option value="office">Excel / Word only</option>
             <option value="all">All file types</option>
           </select>
           <label class="inline-check"><input type="checkbox" v-model="includeSubfolders" :disabled="applying" /> Include subfolders</label>
         </div>
-        <div class="folder-picker-row">
+        <div class="folder-picker-row setup-folder-picker">
           <button type="button" class="btn secondary small" @click="pickFolders" :disabled="applying">Add folder</button>
           <span class="folder-separator" aria-hidden="true"></span>
           <div v-if="localFolders.length === 0" class="folder-placeholder" aria-label="No folders selected">
@@ -532,7 +534,7 @@ onBeforeUnmount(() => {
             >Show less</button>
           </div>
         </div>
-        <div class="stats">
+        <div class="stats setup-stats">
           <StatChip label="Files loaded" :value="sources.length" />
           <StatChip label="Will change" :value="plan?.counts.willChange ?? 0" />
           <StatChip label="Excluded by you" :value="excludedWillChangeCount" :muted="excludedWillChangeCount === 0" />
@@ -550,10 +552,13 @@ onBeforeUnmount(() => {
           <div class="card-heading">
             <span class="section-step">RULE</span>
           </div>
-          <span class="enabled-count">{{ localRules.rules.filter(r => r.enabled).length }} enabled</span>
+          <div class="rule-heading-actions">
+            <span class="enabled-count">{{ localRules.rules.filter(r => r.enabled).length }} enabled</span>
+            <button type="button" class="btn secondary small guide-trigger" data-tour-trigger="rename-rules" aria-label="Rules guide" @click="emit('guide', 'rename-rules')">?</button>
+          </div>
         </div>
         <div class="rules">
-          <div v-for="(rule, index) in localRules.rules" :key="index" class="rule-row">
+          <div v-for="(rule, index) in localRules.rules" :key="index" class="rule-row" :class="{ 'rule-first': index === 0, 'rule-second': index === 1 }">
             <div class="rule-top">
               <label class="rule-toggle">
                 <input type="checkbox" :checked="rule.enabled" @change="onRuleToggle(index, ($event.target as HTMLInputElement).checked)" />
@@ -604,7 +609,10 @@ onBeforeUnmount(() => {
     <section class="card preview-card">
       <div class="card-head">
         <div class="preview-heading">
-          <span class="section-step">PREVIEW</span>
+          <div class="preview-title-row">
+            <span class="section-step">PREVIEW</span>
+            <button type="button" class="btn secondary small guide-trigger" data-tour-trigger="rename-preview" aria-label="Preview guide" @click="emit('guide', 'rename-preview')">?</button>
+          </div>
           <div class="tabs" role="tablist" aria-label="Rename sections">
             <button type="button" role="tab" :aria-selected="activeTab === 'preview'" class="tab" :class="{ active: activeTab === 'preview' }" @click="activeTab = 'preview'">Preview</button>
             <button type="button" role="tab" :aria-selected="activeTab === 'history'" class="tab" :class="{ active: activeTab === 'history' }" @click="activeTab = 'history'; refreshRecovery()">History</button>
@@ -789,6 +797,8 @@ onBeforeUnmount(() => {
 .card-head h2 { margin: 0; font-size: 15px; font-weight: 700; }
 .section-step { color: var(--accent); font-size: 10px; font-weight: 800; letter-spacing: .09em; line-height: 1.2; }
 .enabled-count { color: var(--text-muted); border: 1px solid var(--panel-border); background: var(--control-bg); border-radius: 999px; padding: 3px 8px; font-size: 11px; }
+.guide-trigger { width: 26px; height: 26px; padding: 0; font-weight: 700; }
+.rule-heading-actions { display: flex; align-items: center; gap: 8px; }
 .card-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .muted { color: var(--text-muted); font-size: 12px; }
 .stats { display: flex; align-items: stretch; flex-wrap: wrap; gap: 0; margin-top: 12px; padding: 8px 0 0; border-top: 1px solid var(--panel-border); }
@@ -844,6 +854,7 @@ input[type="checkbox"]:disabled { opacity: .55; cursor: default; }
 .history::-webkit-scrollbar-thumb { border: 2px solid var(--panel-bg); border-radius: 999px; background: var(--control-border-strong); }
 .history::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
 .preview-heading { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.preview-title-row { display: flex; align-items: center; gap: 8px; }
 .preview-heading h2 { margin: 0; font-size: 15px; }
 .preview-heading .section-step { padding-right: 0; }
 .tabs { display: flex; gap: 4px; }

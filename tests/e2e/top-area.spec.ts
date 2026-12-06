@@ -582,6 +582,84 @@ test('Duplicates How button spotlights each step in the scan workflow', async ({
   await expect(trigger).toBeFocused()
 })
 
+test('Batch heading guide spotlights its setup and results steps', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await installTauriMock(page, {
+    ...configFor({
+      name: 'batch-tour',
+      width: 1280,
+      height: 720,
+      theme: 'dark',
+      mode: 'batch',
+    }),
+  })
+  await page.goto('/')
+  await page.waitForFunction(() => {
+    const mock = (window as unknown as { __NAMETWIN_MOCK__?: { loaded: boolean } })
+      .__NAMETWIN_MOCK__
+    return mock?.loaded === true
+  })
+  await page.getByRole('button', { name: 'Batch', exact: true }).click()
+
+  const trigger = page.getByRole('button', { name: 'Take the Batch guided tour' })
+  await trigger.click()
+  const tour = page.getByRole('region', { name: 'Batch guided tour' })
+  const spotlight = page.locator('.tour-spotlight')
+  await expect(tour.getByRole('heading', { name: 'Choose the main folder' })).toBeVisible()
+  await tour.getByRole('button', { name: 'Next' }).click()
+  await expect(tour.getByRole('heading', { name: 'Add batch folders' })).toBeVisible()
+  await tour.getByRole('button', { name: 'Next' }).click()
+  await expect(tour.getByRole('heading', { name: 'Choose matching options' })).toBeVisible()
+  await tour.getByRole('button', { name: 'Next' }).click()
+  await expect(tour.getByRole('heading', { name: 'Check the batch' })).toBeVisible()
+  await tour.getByRole('button', { name: 'Next' }).click()
+  await expect(tour.getByRole('heading', { name: 'Review your results' })).toBeVisible()
+  await expect(spotlight).toBeVisible()
+  await tour.getByRole('button', { name: 'Done' }).click()
+  await expect(tour).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+})
+
+test('Rename sections open their own guided spotlights', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await installTauriMock(page, {
+    ...configFor({
+      name: 'rename-section-guides',
+      width: 1280,
+      height: 720,
+      theme: 'dark',
+      mode: 'duplicates',
+    }),
+  })
+  await page.goto('/')
+  await page.waitForFunction(() => {
+    const mock = (window as unknown as { __NAMETWIN_MOCK__?: { loaded: boolean } })
+      .__NAMETWIN_MOCK__
+    return mock?.loaded === true
+  })
+  await page.getByRole('button', { name: 'Rename', exact: true }).click()
+
+  const guides = [
+    { button: 'Setup guide', name: 'Rename guided tour', title: 'Choose file types', steps: 3 },
+    { button: 'Rules guide', name: 'Rename guided tour', title: 'Enable a rule', steps: 3 },
+    { button: 'Preview guide', name: 'Rename guided tour', title: 'Preview or history', steps: 3 },
+  ]
+
+  for (const guide of guides) {
+    await page.getByRole('button', { name: guide.button }).click()
+    const tour = page.getByRole('region', { name: guide.name })
+    await expect(tour.getByRole('heading', { name: guide.title })).toBeVisible()
+    await expect(tour.getByText(`Step 1 of ${guide.steps}`)).toBeVisible()
+    await expect(page.locator('.tour-spotlight')).toBeVisible()
+    for (let step = 1; step < guide.steps; step++) {
+      await tour.getByRole('button', { name: 'Next' }).click()
+      await expect(tour.getByText(`Step ${step + 1} of ${guide.steps}`)).toBeVisible()
+    }
+    await tour.getByRole('button', { name: 'Done' }).click()
+    await expect(tour).toHaveCount(0)
+  }
+})
+
 for (const theme of ['light', 'dark'] as const) {
   test(`top-area metrics match the mockup in the ${theme} theme`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 })
