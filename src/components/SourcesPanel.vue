@@ -90,7 +90,7 @@ const fuzzyHint = computed(() =>
       <div v-if="!isBatch" class="sources-area">
         <div class="duplicate-source-heading">
           <div class="duplicate-source-label">
-            <span>Folders to scan</span>
+            <span>FOLDERS TO SCAN</span>
           </div>
         </div>
         <div class="source-row">
