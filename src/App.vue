@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { open as openDialog, save as saveDialog } from '@tauri-apps/plugin-dialog'
 import BannerStack from './components/BannerStack.vue'
 import BatchPanel from './components/BatchPanel.vue'
@@ -81,6 +81,38 @@ const typeFilter = ref<TypeFilter>('all')
 const sortMode = ref<SortMode>('name')
 
 const noiseDialogOpen = ref(false)
+const duplicatesTourOpen = ref(false)
+const duplicatesTourStep = ref(0)
+const duplicatesTourTrigger = ref<HTMLButtonElement | null>(null)
+const duplicatesTourPopover = ref<HTMLElement | null>(null)
+const duplicatesTourNextButton = ref<HTMLButtonElement | null>(null)
+const duplicatesTourSpotlight = ref<{ top: number; left: number; right: number; bottom: number } | null>(null)
+const duplicatesTourPosition = ref({ left: 16, top: 16 })
+
+const duplicatesTourSteps = [
+  {
+    title: 'Choose folders',
+    target: '.sources.duplicates .sources-area .source-btn',
+    description: 'Add one or more folders. NameTwin scans the supported files in those folders and compares their names.',
+  },
+  {
+    title: 'Choose how names are compared',
+    target: '.sources.duplicates .fuzzy-control',
+    description: 'Exact matching is always available. Turn on Fuzzy to include near-matches, and adjust Noise words to ignore common words in file names.',
+  },
+  {
+    title: 'Start the scan',
+    target: '.sources.duplicates .primary-action',
+    description: 'Press Scan after adding folders. You can cancel a scan while it is running.',
+  },
+  {
+    title: 'Review your results',
+    target: '.duplicate-results .results-heading',
+    description: 'Browse duplicate groups and possible matches, search or sort the list, then open a file, reveal it in its folder, or export the results.',
+  },
+] as const
+
+const currentDuplicatesTourStep = computed(() => duplicatesTourSteps[duplicatesTourStep.value])
 
 let unlisten: (() => void) | null = null
 let settingsReady = false
@@ -129,6 +161,70 @@ function onModeChange(next: AppMode) {
   dismissError()
   dismissNotice()
   exportedPath.value = ''
+}
+
+function updateDuplicatesTourPosition() {
+  const selector = currentDuplicatesTourStep.value.target
+  const target = document.querySelector<HTMLElement>(selector)
+  if (!target) {
+    duplicatesTourSpotlight.value = null
+    return
+  }
+
+  const rect = target.getBoundingClientRect()
+  const padding = 6
+  const left = Math.max(0, rect.left - padding)
+  const top = Math.max(0, rect.top - padding)
+  const right = Math.min(window.innerWidth, rect.right + padding)
+  const bottom = Math.min(window.innerHeight, rect.bottom + padding)
+  duplicatesTourSpotlight.value = { top, left, right, bottom }
+
+  const popoverWidth = Math.min(360, window.innerWidth - 32)
+  const popoverHeight = duplicatesTourPopover.value?.offsetHeight ?? 210
+  const belowTop = bottom + 12
+  const nextTop = belowTop + popoverHeight <= window.innerHeight - 16
+    ? belowTop
+    : Math.max(16, top - popoverHeight - 12)
+  const nextLeft = Math.min(
+    Math.max(16, rect.left),
+    Math.max(16, window.innerWidth - popoverWidth - 16),
+  )
+  duplicatesTourPosition.value = { left: nextLeft, top: nextTop }
+}
+
+async function showDuplicatesTourStep() {
+  await nextTick()
+  const target = document.querySelector<HTMLElement>(currentDuplicatesTourStep.value.target)
+  target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+  updateDuplicatesTourPosition()
+  await nextTick()
+  duplicatesTourNextButton.value?.focus()
+}
+
+async function openDuplicatesTour() {
+  duplicatesTourStep.value = 0
+  duplicatesTourOpen.value = true
+  window.addEventListener('resize', updateDuplicatesTourPosition)
+  window.addEventListener('scroll', updateDuplicatesTourPosition, true)
+  await showDuplicatesTourStep()
+}
+
+async function closeDuplicatesTour() {
+  window.removeEventListener('resize', updateDuplicatesTourPosition)
+  window.removeEventListener('scroll', updateDuplicatesTourPosition, true)
+  duplicatesTourOpen.value = false
+  duplicatesTourSpotlight.value = null
+  await nextTick()
+  duplicatesTourTrigger.value?.focus()
+}
+
+function moveDuplicatesTour() {
+  if (duplicatesTourStep.value >= duplicatesTourSteps.length - 1) {
+    void closeDuplicatesTour()
+    return
+  }
+  duplicatesTourStep.value++
+  void showDuplicatesTourStep()
 }
 
 /* ---------- banners ---------- */
@@ -563,7 +659,10 @@ onBeforeUnmount(() => {
     <div class="workspace" :class="{ 'rename-mode': mode === 'rename' }">
       <section class="duplicate-view" v-show="mode === 'duplicates'">
           <header class="page-heading">
-            <h1>Duplicates</h1>
+            <div class="page-heading-title">
+              <h1>Duplicates</h1>
+              <button ref="duplicatesTourTrigger" type="button" class="btn small" aria-label="Take the Duplicates guided tour" @click="openDuplicatesTour">How?</button>
+            </div>
             <p>Find files that share the same name across your folders.</p>
           </header>
 
@@ -770,6 +869,62 @@ onBeforeUnmount(() => {
         @close="noiseDialogOpen = false"
         @save="noiseWords = $event; noiseDialogOpen = false"
       />
+
+      <div v-if="duplicatesTourOpen" class="tour-layer" @keydown.esc.stop.prevent="closeDuplicatesTour">
+        <template v-if="duplicatesTourSpotlight">
+          <div
+            class="tour-shade"
+            :style="{ left: '0', top: '0', width: '100vw', height: `${duplicatesTourSpotlight.top}px` }"
+            aria-hidden="true"
+            @click="closeDuplicatesTour"
+          ></div>
+          <div
+            class="tour-shade"
+            :style="{ left: '0', top: `${duplicatesTourSpotlight.top}px`, width: `${duplicatesTourSpotlight.left}px`, height: `${duplicatesTourSpotlight.bottom - duplicatesTourSpotlight.top}px` }"
+            aria-hidden="true"
+            @click="closeDuplicatesTour"
+          ></div>
+          <div
+            class="tour-shade"
+            :style="{ left: `${duplicatesTourSpotlight.right}px`, top: `${duplicatesTourSpotlight.top}px`, width: `calc(100vw - ${duplicatesTourSpotlight.right}px)`, height: `${duplicatesTourSpotlight.bottom - duplicatesTourSpotlight.top}px` }"
+            aria-hidden="true"
+            @click="closeDuplicatesTour"
+          ></div>
+          <div
+            class="tour-shade"
+            :style="{ left: '0', top: `${duplicatesTourSpotlight.bottom}px`, width: '100vw', height: `calc(100dvh - ${duplicatesTourSpotlight.bottom}px)` }"
+            aria-hidden="true"
+            @click="closeDuplicatesTour"
+          ></div>
+          <div
+            class="tour-spotlight"
+            :style="{ left: `${duplicatesTourSpotlight.left}px`, top: `${duplicatesTourSpotlight.top}px`, width: `${duplicatesTourSpotlight.right - duplicatesTourSpotlight.left}px`, height: `${duplicatesTourSpotlight.bottom - duplicatesTourSpotlight.top}px` }"
+            aria-hidden="true"
+          ></div>
+        </template>
+        <section
+          ref="duplicatesTourPopover"
+          class="tour-popover"
+          :style="{ left: `${duplicatesTourPosition.left}px`, top: `${duplicatesTourPosition.top}px` }"
+          role="region"
+          aria-label="Duplicates guided tour"
+          aria-live="polite"
+        >
+          <div class="tour-heading">
+            <span class="tour-progress">Step {{ duplicatesTourStep + 1 }} of {{ duplicatesTourSteps.length }}</span>
+            <button type="button" class="tour-close" aria-label="Close guided tour" @click="closeDuplicatesTour">×</button>
+          </div>
+          <h2 class="tour-title">{{ currentDuplicatesTourStep.title }}</h2>
+          <p class="tour-description">{{ currentDuplicatesTourStep.description }}</p>
+          <footer class="tour-actions">
+            <button type="button" class="btn secondary" @click="closeDuplicatesTour">Skip tour</button>
+            <div class="tour-spacer"></div>
+            <button ref="duplicatesTourNextButton" type="button" class="btn primary" @click="moveDuplicatesTour">
+              {{ duplicatesTourStep === duplicatesTourSteps.length - 1 ? 'Done' : 'Next' }}
+            </button>
+          </footer>
+        </section>
+      </div>
 
       <footer class="app-foot">
         <span class="foot-note" aria-hidden="true"></span>
@@ -1031,6 +1186,98 @@ onBeforeUnmount(() => {
   flex: none;
 }
 
+.page-heading-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tour-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+}
+
+.tour-shade {
+  position: fixed;
+  background: rgb(0 0 0 / 0.55);
+  pointer-events: auto;
+}
+
+.tour-spotlight {
+  position: fixed;
+  z-index: 1;
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  box-shadow: 0 0 0 2px var(--panel-bg);
+  pointer-events: none;
+  transition: left 160ms ease, top 160ms ease, width 160ms ease, height 160ms ease;
+}
+
+.tour-popover {
+  position: fixed;
+  z-index: 2;
+  width: min(360px, calc(100vw - 32px));
+  padding: 16px;
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
+  background: var(--panel-bg);
+  color: var(--text);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 0.3);
+  pointer-events: auto;
+}
+
+.tour-heading,
+.tour-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tour-progress {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tour-close {
+  display: inline-grid;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  place-items: center;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 19px;
+  cursor: pointer;
+}
+
+.tour-close:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.tour-title {
+  margin: 0;
+  padding-top: 12px;
+  font-size: 16px;
+}
+
+.tour-description {
+  margin: 6px 0 14px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.tour-spacer {
+  flex: 1;
+}
+
 .page-heading h1 {
   margin: 0;
   font-size: 34px;
@@ -1285,12 +1532,6 @@ onBeforeUnmount(() => {
     padding-bottom: 12px;
   }
 
-  @media (max-width: 820px) {
-    .rename-view {
-      overflow: visible;
-    }
-  }
-
   .duplicate-view,
   .batch-view,
   .rename-view {
@@ -1300,6 +1541,12 @@ onBeforeUnmount(() => {
 
   .page-heading h1 {
     font-size: 30px;
+  }
+}
+
+@media (max-width: 820px) {
+  .rename-view {
+    overflow: visible;
   }
 }
 

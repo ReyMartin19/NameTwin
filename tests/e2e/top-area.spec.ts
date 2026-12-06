@@ -537,6 +537,51 @@ test('accessible controls and theme cycling', async ({ page }) => {
   }
 })
 
+test('Duplicates How button spotlights each step in the scan workflow', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await installTauriMock(page, {
+    ...configFor({
+      name: 'duplicates-tour',
+      width: 1280,
+      height: 720,
+      theme: 'dark',
+      mode: 'duplicates',
+    }),
+  })
+  await page.goto('/')
+  await page.waitForFunction(() => {
+    const mock = (window as unknown as { __NAMETWIN_MOCK__?: { loaded: boolean } })
+      .__NAMETWIN_MOCK__
+    return mock?.loaded === true
+  })
+
+  const trigger = page.getByRole('button', { name: 'Take the Duplicates guided tour' })
+  await trigger.click()
+  const tour = page.getByRole('region', { name: 'Duplicates guided tour' })
+  const spotlight = page.locator('.tour-spotlight')
+  const firstTarget = page.locator('.sources.duplicates .sources-area .source-btn')
+  await expect(tour.getByRole('heading', { name: 'Choose folders' })).toBeVisible()
+  await expect(tour.getByText('Step 1 of 4')).toBeVisible()
+  await expect(spotlight).toBeVisible()
+  const spotlightBox = await spotlight.boundingBox()
+  const targetBox = await firstTarget.boundingBox()
+  expect(spotlightBox && targetBox).toBeTruthy()
+  if (spotlightBox && targetBox) {
+    expect(spotlightBox.x).toBeLessThan(targetBox.x)
+    expect(spotlightBox.y).toBeLessThan(targetBox.y)
+    expect(spotlightBox.width).toBeGreaterThan(targetBox.width)
+  }
+  await tour.getByRole('button', { name: 'Next' }).click()
+  await expect(tour.getByRole('heading', { name: 'Choose how names are compared' })).toBeVisible()
+  await tour.getByRole('button', { name: 'Next' }).click()
+  await expect(tour.getByRole('heading', { name: 'Start the scan' })).toBeVisible()
+  await tour.getByRole('button', { name: 'Next' }).click()
+  await expect(tour.getByRole('heading', { name: 'Review your results' })).toBeVisible()
+  await tour.getByRole('button', { name: 'Done' }).click()
+  await expect(tour).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+})
+
 for (const theme of ['light', 'dark'] as const) {
   test(`top-area metrics match the mockup in the ${theme} theme`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 })
