@@ -1,5 +1,5 @@
-﻿<script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { save as saveDialog, open } from '@tauri-apps/plugin-dialog'
 import { RecycleScroller } from 'vue-virtual-scroller'
 import StatChip from './StatChip.vue'
@@ -74,16 +74,45 @@ const skippedUnsupported = ref(0)
 const excluded = ref<Set<string>>(new Set())
 const renderMs = ref<number | null>(null)
 const renderCount = ref(0)
+let previewDebounce: ReturnType<typeof setTimeout> | null = null
 
 const localRules = ref<RenameRules>(cloneRules(props.rules))
 const localFolders = ref<string[]>([...props.folders])
+const showAllFolders = ref(false)
+
+const visibleFolders = computed(() => {
+  if (showAllFolders.value) return localFolders.value
+
+  const folders: string[] = []
+  let nameLength = 0
+  for (const folder of localFolders.value) {
+    if (folders.length >= 5) break
+    const name = lastSegment(folder)
+    if (folders.length > 0 && nameLength + name.length > 64) break
+    folders.push(folder)
+    nameLength += name.length
+  }
+  return folders
+})
+
+const hiddenFolderCount = computed(() => Math.max(0, localFolders.value.length - visibleFolders.value.length))
 
 watch(() => props.rules, (v) => { localRules.value = cloneRules(v) }, { deep: true })
 watch(() => props.folders, (v) => { localFolders.value = [...v] })
 watch(() => props.active, async (isActive) => { if (isActive) await refreshRecovery() })
 
-function emitRules() { emit('update:rules', cloneRules(localRules.value)) }
+function emitRules() {
+  emit('update:rules', cloneRules(localRules.value))
+  schedulePreview()
+}
 function emitFolders() { emit('update:folders', [...localFolders.value]) }
+function schedulePreview() {
+  if (previewDebounce) clearTimeout(previewDebounce)
+  previewDebounce = setTimeout(() => {
+    previewDebounce = null
+    if (sources.value.length > 0 && localFolders.value.length > 0) void buildPreview()
+  }, 150)
+}
 
 const willChangeRows = computed(() => (plan.value?.rows ?? []).filter(r => r.status === 'willChange'))
 const selectedWillChangeRows = computed(() => willChangeRows.value.filter(r => !excluded.value.has(r.path)))
@@ -191,13 +220,16 @@ async function pickFolders() {
   const picked = Array.isArray(selected) ? selected : [selected]
   const next = [...localFolders.value]
   for (const p of picked) { if (!next.includes(p)) next.push(p) }
+  if (next.length === localFolders.value.length) return
   localFolders.value = next
   emitFolders()
+  await loadFiles()
 }
 
 function removeFolder(path: string) {
   localFolders.value = localFolders.value.filter(f => f !== path)
   emitFolders()
+  void loadFiles()
 }
 
 async function loadFiles() {
@@ -206,6 +238,16 @@ async function loadFiles() {
   planError.value = null
   infoMessage.value = null
   result.value = null
+  if (localFolders.value.length === 0) {
+    sources.value = []
+    existingFiles.value = []
+    skippedUnsupported.value = 0
+    plan.value = null
+    executionPlan.value = null
+    excluded.value = new Set()
+    loadingFiles.value = false
+    return
+  }
   try {
     const res = await renameListFiles(localFolders.value, includeSubfolders.value, fileTypes.value)
     sources.value = res.files
@@ -407,14 +449,13 @@ async function bench(n: number) {
 }
 
 onMounted(async () => { await refreshRecovery() })
+onBeforeUnmount(() => {
+  if (previewDebounce) clearTimeout(previewDebounce)
+})
 </script>
 
 <template>
   <div class="rename-panel">
-    <div class="danger-notice" role="note">
-      <strong>Changes real files.</strong>
-      <span>This section can rename files on disk. Duplicates and Batch are read-only. Review the preview before applying.</span>
-    </div>
     <div v-if="recoveryError" class="banner error">{{ recoveryError }}</div>
 
     <section v-if="recovery && (recovery.interrupted.length > 0 || recovery.leftoverTempFiles.length > 0)" class="recovery-box" aria-label="Recovery needed">
@@ -446,31 +487,51 @@ onMounted(async () => { await refreshRecovery() })
     </section>
 
     <div class="layout">
-      <section class="card">
+      <section class="card folders-card">
         <div class="card-head">
-          <h2>Folders</h2>
-          <div class="card-actions">
-            <button type="button" class="btn secondary" @click="pickFolders" :disabled="applying">Add folder</button>
-            <button type="button" class="btn primary" @click="loadFiles" :disabled="applying || loadingFiles || localFolders.length === 0">Load / refresh preview</button>
+          <div class="card-heading">
+            <span class="section-step">SETUP</span>
           </div>
         </div>
         <div class="options-row">
-          <label class="inline-check"><input type="checkbox" v-model="includeSubfolders" :disabled="applying" /> Include subfolders (off by default)</label>
-          <label>File types
-            <select v-model="fileTypes" :disabled="applying">
-              <option value="office">Excel / Word only (default)</option>
-              <option value="all">All file types</option>
-            </select>
-          </label>
+          <select v-model="fileTypes" aria-label="File types" :disabled="applying">
+            <option value="office">Excel / Word only</option>
+            <option value="all">All file types</option>
+          </select>
+          <label class="inline-check"><input type="checkbox" v-model="includeSubfolders" :disabled="applying" /> Include subfolders</label>
         </div>
-        <p v-if="localFolders.length === 0" class="muted">Choose one or more folders. By default only Excel/Word files are listed; unsupported types (for example .txt) are skipped and counted.</p>
-        <ul v-else class="folder-list">
-          <li v-for="folder in localFolders" :key="folder" class="folder-row">
-            <span class="folder-name" :title="folder">{{ lastSegment(folder) }}</span>
-            <span class="folder-path" :title="folder">{{ folder }}</span>
-            <button type="button" class="btn secondary small" @click="removeFolder(folder)" :disabled="applying">Remove</button>
-          </li>
-        </ul>
+        <div class="folder-picker-row">
+          <button type="button" class="btn secondary small" @click="pickFolders" :disabled="applying">Add folder</button>
+          <span class="folder-separator" aria-hidden="true"></span>
+          <div v-if="localFolders.length === 0" class="folder-placeholder" aria-label="No folders selected">
+            <span>Folder name</span>
+          </div>
+          <div v-else class="folder-chips" :class="{ expanded: showAllFolders }">
+            <div v-for="folder in visibleFolders" :key="folder" class="folder-chip" :title="folder">
+              <span class="folder-name">{{ lastSegment(folder) }}</span>
+              <button
+                type="button"
+                class="folder-remove"
+                :aria-label="`Remove ${lastSegment(folder)} folder`"
+                :title="`Remove ${lastSegment(folder)} folder`"
+                :disabled="applying"
+                @click="removeFolder(folder)"
+              >×</button>
+            </div>
+            <button
+              v-if="hiddenFolderCount > 0"
+              type="button"
+              class="folder-more"
+              @click="showAllFolders = true"
+            >See all +{{ hiddenFolderCount }}</button>
+            <button
+              v-else-if="showAllFolders"
+              type="button"
+              class="folder-more"
+              @click="showAllFolders = false"
+            >Show less</button>
+          </div>
+        </div>
         <div class="stats">
           <StatChip label="Files loaded" :value="sources.length" />
           <StatChip label="Will change" :value="plan?.counts.willChange ?? 0" />
@@ -484,10 +545,12 @@ onMounted(async () => { await refreshRecovery() })
         <p v-if="loadError" class="banner error">{{ loadError }}</p>
       </section>
 
-      <section class="card">
+      <section class="card rules-card">
         <div class="card-head">
-          <h2>Rules</h2>
-          <span class="muted">Off by default. Preview updates when you refresh. Reorder with â†‘/â†“.</span>
+          <div class="card-heading">
+            <span class="section-step">RULE</span>
+          </div>
+          <span class="enabled-count">{{ localRules.rules.filter(r => r.enabled).length }} enabled</span>
         </div>
         <div class="rules">
           <div v-for="(rule, index) in localRules.rules" :key="index" class="rule-row">
@@ -540,18 +603,20 @@ onMounted(async () => { await refreshRecovery() })
 
     <section class="card preview-card">
       <div class="card-head">
-        <div class="tabs" role="tablist" aria-label="Rename sections">
-          <button type="button" role="tab" :aria-selected="activeTab === 'preview'" class="tab" :class="{ active: activeTab === 'preview' }" @click="activeTab = 'preview'">Preview</button>
-          <button type="button" role="tab" :aria-selected="activeTab === 'history'" class="tab" :class="{ active: activeTab === 'history' }" @click="activeTab = 'history'; refreshRecovery()">History / recovery</button>
+        <div class="preview-heading">
+          <span class="section-step">PREVIEW</span>
+          <div class="tabs" role="tablist" aria-label="Rename sections">
+            <button type="button" role="tab" :aria-selected="activeTab === 'preview'" class="tab" :class="{ active: activeTab === 'preview' }" @click="activeTab = 'preview'">Preview</button>
+            <button type="button" role="tab" :aria-selected="activeTab === 'history'" class="tab" :class="{ active: activeTab === 'history' }" @click="activeTab = 'history'; refreshRecovery()">History</button>
+          </div>
         </div>
         <div class="card-actions">
-          <button type="button" class="btn secondary" @click="buildPreview" :disabled="planning || loadingFiles || sources.length === 0">Refresh preview</button>
-          <button type="button" class="btn secondary" @click="exportPreview" :disabled="!plan || plan.rows.length === 0">Export preview CSV</button>
-          <button type="button" class="btn danger-btn" @click="requestApply" :disabled="!canApply" title="Review and confirm before renaming real files">Apply renamesâ€¦</button>
+          <button type="button" class="btn secondary" @click="buildPreview" :disabled="planning || loadingFiles || sources.length === 0">Refresh</button>
+          <button type="button" class="btn secondary" @click="exportPreview" :disabled="!plan || plan.rows.length === 0">Export CSV</button>
+          <button type="button" class="btn danger-btn" @click="requestApply" :disabled="!canApply" title="Review and confirm before renaming real files">Apply renames</button>
           <button v-if="applying" type="button" class="btn secondary" @click="cancelApply">Cancel after current file</button>
         </div>
       </div>
-      <p class="muted">Conflicts and problems are never applied. Only rows marked â€œWill changeâ€ and checked are renamed. Uncheck rows to exclude them (they stay unchanged and are counted as excluded).</p>
       <div v-if="planError" class="banner error">{{ planError }}</div>
       <div v-if="applyError" class="banner error">{{ applyError }}</div>
       <div v-if="infoMessage" class="banner info">{{ infoMessage }}</div>
@@ -654,7 +719,13 @@ onMounted(async () => { await refreshRecovery() })
             </span>
           </div>
         </RecycleScroller>
-        <div v-else class="muted empty">No files to show.</div>
+        <div v-else class="empty">
+          <div>
+            <div class="empty-icon" aria-hidden="true"><span>▧</span><b>→</b><span>▧</span></div>
+            <h3>No files to preview</h3>
+            <p>Add a folder, then load the preview to see the proposed names.</p>
+          </div>
+        </div>
       </div>
 
       <div v-else class="history">
@@ -706,38 +777,72 @@ onMounted(async () => { await refreshRecovery() })
 
 
 <style scoped>
-.rename-panel { display: flex; flex-direction: column; gap: 16px; padding: 0 4px 24px; color: var(--text); }
-.danger-notice { display: flex; gap: 8px; align-items: baseline; padding: 10px 12px; border: 1px solid #d8a39a; background: #fff6f4; border-radius: 10px; color: #7a2e25; }
-:global(.dark) .danger-notice { background: #3a1d1a; border-color: #7a3e36; color: #ffd7d1; }
-.layout { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.card { background: var(--panel-bg, #fff); border: 1px solid var(--panel-border, #d9dce2); border-radius: 12px; padding: 14px; min-width: 0; }
-.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
-.card-head h2 { margin: 0; font-size: 14px; }
+.rename-panel { position: relative; display: grid; flex: 1; min-height: 0; grid-template-columns: minmax(0, 1.5fr) minmax(380px, 1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 20px; row-gap: 12px; align-items: stretch; padding: 0 4px 0 0; color: var(--text); }
+.layout { display: contents; }
+.folders-card { grid-column: 1; grid-row: 1; }
+.rules-card { position: absolute; top: 0; right: 4px; width: 40%; height: 100%; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--control-border-strong) var(--control-bg); }
+.preview-card { display: flex; flex-direction: column; grid-column: 1; grid-row: 2; min-height: 0; overflow: hidden; }
+.recovery-box, .result-box, .banner { grid-column: 1 / -1; }
+.card { background: var(--panel-bg); border: 1px solid var(--panel-border); border-radius: 8px; padding: 14px; min-width: 0; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.card-heading { display: flex; flex-direction: column; gap: 2px; }
+.card-head h2 { margin: 0; font-size: 15px; font-weight: 700; }
+.section-step { color: var(--accent); font-size: 10px; font-weight: 800; letter-spacing: .09em; line-height: 1.2; }
+.enabled-count { color: var(--text-muted); border: 1px solid var(--panel-border); background: var(--control-bg); border-radius: 999px; padding: 3px 8px; font-size: 11px; }
 .card-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .muted { color: var(--text-muted); font-size: 12px; }
-.stats { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
-.folder-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.folder-row { display: grid; grid-template-columns: minmax(120px, 220px) 1fr auto; gap: 8px; align-items: center; font-size: 12px; }
-.folder-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.folder-path { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.options-row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; color: var(--text-muted); }
-.options-row select { margin-left: 6px; }
+.stats { display: flex; align-items: stretch; flex-wrap: wrap; gap: 0; margin-top: 12px; padding: 8px 0 0; border-top: 1px solid var(--panel-border); }
+.stats > * { position: relative; padding: 0 10px; }
+.stats > *:first-child { padding-left: 0; }
+.stats > * + *::before { position: absolute; top: 3px; bottom: 3px; left: 0; width: 1px; background: var(--panel-border); content: ''; }
+.folder-picker-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.folder-picker-row > .btn { flex: none; height: 30px; }
+.folder-chips { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; padding: 0 1px; scrollbar-width: thin; }
+.folder-chips.expanded { flex-wrap: wrap; overflow-x: visible; }
+.folder-separator { flex: none; width: 1px; height: 22px; background: var(--panel-border); }
+.folder-placeholder { display: inline-flex; align-items: center; height: 30px; max-width: 180px; padding: 4px 9px; border: 1px dashed var(--control-border-strong); border-radius: 6px; background: var(--control-bg); color: var(--text-muted); font-size: 12px; }
+.folder-placeholder span { opacity: .75; }
+.folder-chip { display: inline-flex; flex: none; align-items: center; gap: 7px; height: 30px; max-width: 180px; padding: 4px 5px 4px 9px; border: 1px solid var(--panel-border); border-radius: 6px; background: var(--control-bg); font-size: 12px; }
+.folder-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.folder-remove { display: inline-grid; flex: none; width: 20px; height: 20px; padding: 0; place-items: center; border: 0; border-radius: 50%; background: transparent; color: var(--text-muted); font-size: 16px; line-height: 1; cursor: pointer; }
+.folder-remove:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.folder-remove:disabled { opacity: .5; cursor: default; }
+.folder-more { flex: none; min-height: 30px; padding: 4px 9px; border: 1px solid var(--panel-border); border-radius: 999px; background: var(--panel-bg); color: var(--text-muted); font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.folder-more:hover { color: var(--text); background: var(--surface-hover); }
+.options-row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--panel-border); font-size: 12px; color: var(--text-muted); }
 .skip-note { margin-top: 8px; }
-.rules { display: flex; flex-direction: column; gap: 10px; }
-.rule-row { padding: 8px 0; border-bottom: 1px solid var(--panel-border, #e6e8ec); }
-.rule-row:last-child { border-bottom: 0; }
+.rules { display: flex; flex-direction: column; gap: 6px; }
+.rule-row { padding: 8px; border: 1px solid var(--panel-border); border-radius: 7px; background: var(--control-bg); }
+.rule-row:last-child { margin-top: 2px; }
 .rule-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .rule-order { display: flex; gap: 4px; }
 .rule-toggle { display: flex; gap: 8px; align-items: center; font-size: 13px; font-weight: 600; }
-.rule-options { display: flex; gap: 10px 14px; flex-wrap: wrap; margin-top: 8px; padding-left: 22px; font-size: 12px; color: var(--text-muted); }
+.rule-options { display: flex; gap: 8px 10px; flex-wrap: wrap; margin-top: 8px; padding-left: 22px; font-size: 11px; color: var(--text-muted); }
 .rule-options label { display: flex; gap: 6px; align-items: center; }
-.rule-options input[type="text"], .rule-options select { font: inherit; font-size: 12px; padding: 4px 6px; border: 1px solid var(--panel-border, #ccc); border-radius: 6px; background: var(--input-bg, #fff); color: var(--text); }
+.rule-options input[type="text"], .rule-options select { height: 28px; font: inherit; font-size: 11px; padding: 3px 6px; border: 1px solid var(--control-border); border-radius: 5px; background: var(--input-bg); color: var(--text); }
 .rule-options .wide { flex: 1 1 260px; }
 .rule-options .wide input { width: 100%; }
 .inline-check { white-space: nowrap; }
-.preview-card { overflow: hidden; }
+input[type="checkbox"] { appearance: none; display: inline-grid; flex: none; width: 16px; height: 16px; margin: 0; place-content: center; border: 1px solid var(--control-border-strong); border-radius: 4px; background: var(--input-bg); color: var(--on-accent); cursor: pointer; transition: background-color .12s ease, border-color .12s ease, box-shadow .12s ease; }
+input[type="checkbox"]::before { width: 7px; height: 4px; border-bottom: 2px solid currentColor; border-left: 2px solid currentColor; content: ''; transform: rotate(-45deg) scale(0); }
+input[type="checkbox"]:checked { border-color: var(--accent); background: var(--accent); }
+input[type="checkbox"]:checked::before { transform: rotate(-45deg) scale(1); }
+input[type="checkbox"]:hover:not(:disabled) { border-color: var(--accent); }
+input[type="checkbox"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+input[type="checkbox"]:disabled { opacity: .55; cursor: default; }
+.preview-card > .card-head { padding-bottom: 10px; border-bottom: 1px solid var(--panel-border); }
+.preview-card > .card-head { flex: none; }
+.preview { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.history { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--control-border-strong) var(--control-bg); }
+.history::-webkit-scrollbar { width: 10px; }
+.history::-webkit-scrollbar-track { background: var(--control-bg); }
+.history::-webkit-scrollbar-thumb { border: 2px solid var(--panel-bg); border-radius: 999px; background: var(--control-border-strong); }
+.history::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+.preview-heading { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.preview-heading h2 { margin: 0; font-size: 15px; }
+.preview-heading .section-step { padding-right: 0; }
 .tabs { display: flex; gap: 4px; }
-.tab { border: 0; background: transparent; padding: 8px 10px; font: inherit; font-size: 13px; color: var(--text-muted); border-bottom: 2px solid transparent; cursor: pointer; }
+.tab { border: 0; background: transparent; padding: 6px 8px; font: inherit; font-size: 12px; color: var(--text-muted); border-bottom: 2px solid transparent; cursor: pointer; }
 .tab.active { color: var(--text); border-bottom-color: var(--accent, #2f6feb); font-weight: 600; }
 .preview-filters { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 10px 0; font-size: 12px; }
 .preview-filters .search input { margin-left: 6px; min-width: 220px; padding: 5px 8px; border: 1px solid var(--panel-border, #ccc); border-radius: 6px; background: var(--input-bg, #fff); color: var(--text); }
@@ -746,7 +851,15 @@ onMounted(async () => { await refreshRecovery() })
 .perf { margin-left: auto; }
 .table-head, .row { display: grid; grid-template-columns: 52px 110px minmax(160px, 1.2fr) minmax(160px, 1.2fr) minmax(100px, 0.7fr) minmax(160px, 1fr); gap: 8px; align-items: center; padding: 0 10px; font-size: 12px; }
 .table-head { position: sticky; top: 0; background: var(--panel-bg, #fff); z-index: 2; border: 1px solid var(--panel-border, #e2e5ea); border-bottom: 0; border-radius: 8px 8px 0 0; padding: 8px 10px; font-weight: 600; color: var(--text-muted); }
-.scroller { height: 420px; border: 1px solid var(--panel-border, #e2e5ea); border-radius: 0 0 8px 8px; background: var(--panel-bg, #fff); }
+.scroller { flex: 1; min-height: 140px; height: auto; border: 1px solid var(--panel-border, #e2e5ea); border-radius: 0 0 8px 8px; background: var(--panel-bg, #fff); scrollbar-width: thin; scrollbar-color: var(--control-border-strong) var(--control-bg); }
+.scroller::-webkit-scrollbar { width: 10px; height: 10px; }
+.scroller::-webkit-scrollbar-track { background: var(--control-bg); }
+.scroller::-webkit-scrollbar-thumb { border: 2px solid var(--panel-bg); border-radius: 999px; background: var(--control-border-strong); }
+.scroller::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+.rules-card::-webkit-scrollbar { width: 10px; height: 10px; }
+.rules-card::-webkit-scrollbar-track { background: var(--control-bg); }
+.rules-card::-webkit-scrollbar-thumb { border: 2px solid var(--panel-bg); border-radius: 999px; background: var(--control-border-strong); }
+.rules-card::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
 .row { height: 44px; border-bottom: 1px solid var(--panel-border, #eceef2); box-sizing: border-box; }
 .row:hover { background: rgba(0,0,0,0.02); }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -792,13 +905,34 @@ onMounted(async () => { await refreshRecovery() })
 .confirm-list { margin: 10px 0; padding-left: 20px; }
 .confirm-list li { margin: 6px 0; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
-.btn { font: inherit; font-size: 12px; padding: 7px 12px; border-radius: 8px; border: 1px solid var(--panel-border, #cfd5de); background: var(--panel-bg, #fff); color: var(--text); cursor: pointer; }
+.btn { font: inherit; font-size: 12px; padding: 7px 12px; border-radius: 6px; border: 1px solid var(--panel-border, #cfd5de); background: var(--panel-bg, #fff); color: var(--text); cursor: pointer; }
 .btn:disabled { opacity: 0.5; cursor: default; }
 .btn.primary { background: var(--accent, #2f6feb); color: #fff; border-color: var(--accent, #2f6feb); }
 .btn.danger-btn { background: #b83d2f; color: #fff; border-color: #b83d2f; }
 .btn.small { padding: 4px 8px; }
-.empty { padding: 20px; text-align: center; }
+.empty { flex: 1; min-height: 140px; display: grid; place-items: center; border: 1px solid var(--panel-border); border-radius: 0 0 8px 8px; background: var(--panel-bg); text-align: center; }
+.empty-icon { display: flex; justify-content: center; align-items: center; gap: 10px; color: var(--text-muted); margin-bottom: 10px; }
+.empty-icon span { display: grid; width: 34px; height: 40px; place-items: center; border: 1px solid var(--panel-border); border-radius: 5px; background: var(--control-bg); font-size: 16px; }
+.empty-icon b { color: var(--accent); font-size: 18px; }
+.empty h3 { margin: 0; font-size: 15px; }
+.empty p { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; }
 .low { color: #a36a00; font-weight: 600; }
-@media (max-width: 1100px) { .layout { grid-template-columns: 1fr; } .folder-row { grid-template-columns: 1fr; } .table-head, .row { grid-template-columns: 44px 90px minmax(120px,1fr) minmax(120px,1fr); } .col-folder, .col-reason { display: none; } }
+@media (max-width: 1100px) {
+  .rename-panel { grid-template-columns: minmax(0, 1fr) 360px; }
+  .rules-card { width: 360px; }
+  .table-head, .row { grid-template-columns: 44px 90px minmax(120px,1fr) minmax(120px,1fr); }
+  .col-folder, .col-reason { display: none; }
+}
+@media (max-width: 820px) {
+  .rename-panel { flex: none; min-height: auto; grid-template-columns: 1fr; grid-template-rows: auto; align-items: start; }
+  .folders-card, .preview-card, .rules-card { position: static; grid-column: 1; grid-row: auto; width: auto; height: auto; }
+  .rules-card { max-height: none; }
+  .preview-card { display: block; grid-row: auto; }
+  .preview { display: block; }
+  .history { overflow-y: visible; }
+  .scroller { height: 330px; }
+  .empty { min-height: 330px; }
+  .preview-filters .search input { min-width: 0; width: 180px; }
+}
 </style>
 

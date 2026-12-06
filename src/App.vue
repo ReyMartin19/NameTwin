@@ -560,7 +560,7 @@ onBeforeUnmount(() => {
       </div>
     </aside>
 
-    <div class="workspace">
+    <div class="workspace" :class="{ 'rename-mode': mode === 'rename' }">
       <section class="duplicate-view" v-show="mode === 'duplicates'">
           <header class="page-heading">
             <h1>Duplicates</h1>
@@ -752,10 +752,6 @@ onBeforeUnmount(() => {
       </section>
 
       <section class="rename-view" v-show="mode === 'rename'">
-        <header class="page-heading">
-          <h1>Rename</h1>
-          <p>Preview rule-based renames, then apply them safely. Real files change only here.</p>
-        </header>
         <RenamePanel
           :busy="renameBusy"
           :folders="renameFolders"
@@ -810,6 +806,15 @@ onBeforeUnmount(() => {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-gutter: stable;
+}
+
+.workspace.rename-mode {
+  scrollbar-width: none;
+}
+
+.workspace.rename-mode::-webkit-scrollbar {
+  display: none;
 }
 
 .brand-zone {
@@ -1016,6 +1021,10 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   padding: 22px 30px 18px 2px;
+}
+
+.rename-view {
+  overflow: hidden;
 }
 
 .page-heading {
@@ -1274,6 +1283,12 @@ onBeforeUnmount(() => {
   .sidebar {
     padding-top: 12px;
     padding-bottom: 12px;
+  }
+
+  @media (max-width: 820px) {
+    .rename-view {
+      overflow: visible;
+    }
   }
 
   .duplicate-view,
