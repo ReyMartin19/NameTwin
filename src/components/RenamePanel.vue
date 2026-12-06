@@ -819,10 +819,15 @@ onBeforeUnmount(() => {
 .rule-toggle { display: flex; gap: 8px; align-items: center; font-size: 13px; font-weight: 600; }
 .rule-options { display: flex; gap: 8px 10px; flex-wrap: wrap; margin-top: 8px; padding-left: 22px; font-size: 11px; color: var(--text-muted); }
 .rule-options label { display: flex; gap: 6px; align-items: center; }
-.rule-options input[type="text"], .rule-options select { height: 28px; font: inherit; font-size: 11px; padding: 3px 6px; border: 1px solid var(--control-border); border-radius: 5px; background: var(--input-bg); color: var(--text); }
+.rule-options input[type="text"] { height: 28px; font: inherit; font-size: 11px; padding: 3px 6px; border: 1px solid var(--control-border); border-radius: 5px; background: var(--input-bg); color: var(--text); }
+.rule-options select { height: 28px; font-size: 11px; }
 .rule-options .wide { flex: 1 1 260px; }
 .rule-options .wide input { width: 100%; }
 .inline-check { white-space: nowrap; }
+select { appearance: none; padding-right: 28px; border: 1px solid var(--control-border); border-radius: 6px; background-color: var(--input-bg); background-image: linear-gradient(45deg, transparent 50%, var(--text-muted) 50%), linear-gradient(135deg, var(--text-muted) 50%, transparent 50%); background-position: calc(100% - 13px) 50%, calc(100% - 9px) 50%; background-repeat: no-repeat; background-size: 4px 4px; color: var(--text); cursor: pointer; }
+select:hover:not(:disabled) { border-color: var(--accent); }
+select:focus-visible { border-color: var(--focus); outline: 2px solid var(--focus); outline-offset: 2px; }
+select:disabled { opacity: .55; cursor: default; }
 input[type="checkbox"] { appearance: none; display: inline-grid; flex: none; width: 16px; height: 16px; margin: 0; place-content: center; border: 1px solid var(--control-border-strong); border-radius: 4px; background: var(--input-bg); color: var(--on-accent); cursor: pointer; transition: background-color .12s ease, border-color .12s ease, box-shadow .12s ease; }
 input[type="checkbox"]::before { width: 7px; height: 4px; border-bottom: 2px solid currentColor; border-left: 2px solid currentColor; content: ''; transform: rotate(-45deg) scale(0); }
 input[type="checkbox"]:checked { border-color: var(--accent); background: var(--accent); }
@@ -846,7 +851,6 @@ input[type="checkbox"]:disabled { opacity: .55; cursor: default; }
 .tab.active { color: var(--text); border-bottom-color: var(--accent, #2f6feb); font-weight: 600; }
 .preview-filters { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 10px 0; font-size: 12px; }
 .preview-filters .search input { margin-left: 6px; min-width: 220px; padding: 5px 8px; border: 1px solid var(--panel-border, #ccc); border-radius: 6px; background: var(--input-bg, #fff); color: var(--text); }
-.preview-filters select { padding: 5px 8px; border: 1px solid var(--panel-border, #ccc); border-radius: 6px; background: var(--input-bg, #fff); color: var(--text); }
 .preview-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
 .perf { margin-left: auto; }
 .table-head, .row { display: grid; grid-template-columns: 52px 110px minmax(160px, 1.2fr) minmax(160px, 1.2fr) minmax(100px, 0.7fr) minmax(160px, 1fr); gap: 8px; align-items: center; padding: 0 10px; font-size: 12px; }
