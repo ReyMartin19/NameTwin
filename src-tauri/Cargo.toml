@@ -1,6 +1,6 @@
 [package]
 name = "nametwin"
-version = "1.0.0"
+version = "1.1.0"
 description = "NameTwin - read-only duplicate and batch name finder"
 authors = ["NameTwin"]
 edition = "2021"

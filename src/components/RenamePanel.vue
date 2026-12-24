@@ -459,7 +459,7 @@ onBeforeUnmount(() => {
   <div class="rename-panel">
     <div v-if="recoveryError" class="banner error">{{ recoveryError }}</div>
 
-    <section v-if="recovery && (recovery.interrupted.length > 0 || recovery.leftoverTempFiles.length > 0)" class="recovery-box" aria-label="Recovery needed">
+    <section v-if="recovery && (recovery.interrupted.length > 0 || recovery.leftoverTempFiles.length > 0 || recovery.unreadableJournals.length > 0)" class="recovery-box" aria-label="Recovery needed">
       <div class="recovery-head"><strong>Recovery needed</strong><span>Something was interrupted or left behind. Nothing is deleted automatically.</span></div>
       <div v-for="item in recovery.interrupted" :key="item.path" class="recovery-item">
         <div class="recovery-item-main">
@@ -472,6 +472,17 @@ onBeforeUnmount(() => {
         <div class="recovery-actions">
           <button type="button" class="btn secondary" @click="doRecover(item.path)">Resume / Roll back safely</button>
           <button type="button" class="btn secondary" @click="openFolder(item.folders[0])" :disabled="!item.folders[0]">Show folder</button>
+        </div>
+      </div>
+      <div v-if="recovery.unreadableJournals.length > 0" class="leftovers">
+        <p class="leftovers-title">Unreadable journals (reported only, never deleted by the app)</p>
+        <p class="leftovers-note">These journal files could not be read or use an older format. They were skipped so the rest of recovery and history still work.</p>
+        <div v-for="item in recovery.unreadableJournals" :key="item.path" class="leftover-row">
+          <div class="leftover-main">
+            <code class="leftover-path">{{ item.fileName }}</code>
+            <span class="leftover-meta">{{ item.reason }}</span>
+          </div>
+          <button type="button" class="btn secondary" @click="openFolder(item.path)">Show in folder</button>
         </div>
       </div>
       <div v-if="recovery.leftoverTempFiles.length > 0" class="leftovers">

@@ -336,9 +336,18 @@ struct LeftoverTempFile {
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
+struct UnreadableJournal {
+    path: String,
+    file_name: String,
+    reason: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct RenameRecoveryInfo {
     interrupted: Vec<JournalSummary>,
     leftover_temp_files: Vec<LeftoverTempFile>,
+    unreadable_journals: Vec<UnreadableJournal>,
     history: Vec<JournalSummary>,
 }
 
@@ -397,6 +406,7 @@ fn collect_recovery_info_from_dir(dir: &Path) -> Result<RenameRecoveryInfo, Stri
 
     let mut interrupted = Vec::new();
     let mut history = Vec::new();
+    let mut unreadable_journals = Vec::new();
     let mut folders: Vec<String> = Vec::new();
     for path in rename_apply::list_journal_files(dir)? {
         match summarize_journal(&path) {
@@ -407,14 +417,23 @@ fn collect_recovery_info_from_dir(dir: &Path) -> Result<RenameRecoveryInfo, Stri
                 }
                 history.push(summary);
             }
-            Err(_) => {
-                // Corrupt/unreadable journal: skip.
+            Err(reason) => {
+                let file_name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                unreadable_journals.push(UnreadableJournal {
+                    path: path.to_string_lossy().into_owned(),
+                    file_name,
+                    reason,
+                });
             }
         }
     }
     // newest first for display
     history.sort_by(|a, b| b.path.cmp(&a.path));
     interrupted.sort_by(|a, b| b.path.cmp(&a.path));
+    unreadable_journals.sort_by(|a, b| b.path.cmp(&a.path));
 
     folders.sort();
     folders.dedup();
@@ -477,6 +496,7 @@ fn collect_recovery_info_from_dir(dir: &Path) -> Result<RenameRecoveryInfo, Stri
     Ok(RenameRecoveryInfo {
         interrupted,
         leftover_temp_files,
+        unreadable_journals,
         history,
     })
 }
@@ -933,6 +953,47 @@ mod rename_command_tests {
     fn existing(dir: &Path, name: &str) -> ExistingFile {
         ExistingFile { path: dir.join(name).to_string_lossy().into_owned(), folder: dir.to_string_lossy().into_owned(), name: name.to_string() }
     }
+    fn write_interrupted_fixture(
+        journal_dir: &Path,
+        work: &Path,
+        journal_name: &str,
+        file_name: &str,
+    ) -> (std::path::PathBuf, std::path::PathBuf) {
+        fs::create_dir_all(journal_dir).unwrap();
+        fs::create_dir_all(work).unwrap();
+        let temp = work.join(".nametwin-tmp-deadbeef.tmp");
+        fs::write(&temp, b"partial").unwrap();
+        let original = work.join(file_name);
+        let target = work.join(file_name.to_ascii_uppercase());
+        let jpath = journal_dir.join(journal_name);
+        let original_path = original.to_string_lossy().into_owned();
+        let target_path = target.to_string_lossy().into_owned();
+        let temp_path = temp.to_string_lossy().into_owned();
+        let execution = rename_apply::ExecutionPlan {
+            files: vec![rename_apply::PlannedFileMove {
+                original_path: original_path.clone(),
+                target_path: target_path.clone(),
+                size_bytes: 7,
+                modified_unix_ms: 0,
+            }],
+            steps: vec![
+                rename_apply::ExecutionStep {
+                    file_index: 0,
+                    from_path: original_path,
+                    to_path: temp_path.clone(),
+                    uses_temporary_name: true,
+                },
+                rename_apply::ExecutionStep {
+                    file_index: 0,
+                    from_path: temp_path,
+                    to_path: target_path,
+                    uses_temporary_name: false,
+                },
+            ],
+        };
+        rename_apply::write_interrupted_journal_for_test(&execution, &jpath).unwrap();
+        (jpath, temp)
+    }
 
     #[test]
     fn rename_list_files_respects_office_default_and_subfolder_switch() {
@@ -1045,27 +1106,15 @@ mod rename_command_tests {
     fn recovery_info_lists_interrupted_journal_and_leftover_temp_without_deleting() {
         let dir = Tmp::new("recovery");
         let journal_dir = dir.path().join("journals");
-        fs::create_dir_all(&journal_dir).unwrap();
         let work = dir.path().join("work");
-        fs::create_dir_all(&work).unwrap();
-        // Simulate a crash mid-apply: original file was moved to a temp name, journal left as applying.
-        let temp = work.join("report.xlsx.nametwin-tmp-deadbeef.tmp");
-        fs::write(&temp, b"partial").unwrap(); // temp exists (original moved here)
-        // original no longer at original path, target not created -> interrupted mid-step
-        let original = work.join("report.xlsx");
-        let target = work.join("REPORT.XLSX");
-        let jpath = journal_dir.join("nametwin-rename-001.jsonl");
-        let journal = format!(
-            concat!(
-                "{{\"type\":\"header\",\"phase\":\"applying\",\"createdUnixMs\":0}}\n",
-                "{{\"type\":\"plan\",\"execution\":{{\"files\":[{{\"originalPath\":\"{}\",\"targetPath\":\"{}\",\"sizeBytes\":7,\"modifiedUnixMs\":0}}],\"steps\":[{{\"fileIndex\":0,\"fromPath\":\"{}\",\"toPath\":\"{}\",\"usesTemporaryName\":true}}]}}}}\n"
-            ),
-            original.to_string_lossy().replace('\\', "\\\\"),
-            target.to_string_lossy().replace('\\', "\\\\"),
-            original.to_string_lossy().replace('\\', "\\\\"),
-            temp.to_string_lossy().replace('\\', "\\\\"),
+        // Simulate a crash mid-apply using the real journal writer: the original
+        // file was moved to a temp name and the journal was left as applying.
+        let (jpath, temp) = write_interrupted_fixture(
+            &journal_dir,
+            &work,
+            "nametwin-rename-001.jsonl",
+            "report.xlsx",
         );
-        fs::write(&jpath, journal).unwrap();
 
         let summary = summarize_journal(&jpath).unwrap();
         assert!(summary.interrupted, "journal should be considered interrupted, phase={:?}", summary.phase);
@@ -1074,7 +1123,107 @@ mod rename_command_tests {
         assert!(info.interrupted.iter().any(|j| j.path.contains("001")), "interrupted journal should be listed: {:?}", info.interrupted.iter().map(|j| (&j.path, format!("{:?}", j.phase))).collect::<Vec<_>>());
         assert!(info.leftover_temp_files.iter().any(|t| t.path == temp.to_string_lossy()), "leftover temp should be reported");
         assert!(temp.exists(), "leftover temp file must never be deleted by scan/recovery info");
+        assert!(jpath.exists(), "interrupted journal must never be deleted by scan/recovery info");
         let reported = info.leftover_temp_files.iter().find(|t| t.path == temp.to_string_lossy()).unwrap();
         assert_eq!(reported.original_name.as_deref(), Some("report.xlsx"));
+    }
+
+    #[test]
+    fn recovery_info_reports_unreadable_journals_without_deleting_them() {
+        let dir = Tmp::new("unreadable");
+        let journal_dir = dir.path().join("journals");
+        let work = dir.path().join("work");
+        let (good_journal, temp) = write_interrupted_fixture(
+            &journal_dir,
+            &work,
+            "nametwin-rename-good.jsonl",
+            "report.xlsx",
+        );
+
+        let corrupt = journal_dir.join("nametwin-rename-corrupt.jsonl");
+        fs::write(&corrupt, b"not a rename journal {{{{ garbage").unwrap();
+        let empty = journal_dir.join("nametwin-rename-empty.jsonl");
+        fs::write(&empty, b"").unwrap();
+        let missing_version = journal_dir.join("nametwin-rename-missing-version.jsonl");
+        fs::write(
+            &missing_version,
+            br#"{"execution":{"files":[],"steps":[]},"identities":[]}"#,
+        )
+        .unwrap();
+
+        let info = collect_recovery_info_from_dir(&journal_dir).unwrap();
+        let good_path = good_journal.to_string_lossy();
+        assert!(
+            info.interrupted.iter().any(|j| j.path == good_path),
+            "good interrupted journal should still be listed: {:?}",
+            info.interrupted.iter().map(|j| &j.path).collect::<Vec<_>>()
+        );
+        assert!(info.history.iter().any(|j| j.path == good_path));
+        assert_eq!(
+            info.unreadable_journals.len(),
+            3,
+            "all bad journals should be reported: {:?}",
+            info.unreadable_journals
+                .iter()
+                .map(|j| (&j.file_name, &j.reason))
+                .collect::<Vec<_>>()
+        );
+
+        let corrupt_item = info
+            .unreadable_journals
+            .iter()
+            .find(|j| j.file_name == "nametwin-rename-corrupt.jsonl")
+            .expect("corrupt journal reported");
+        assert!(
+            corrupt_item.reason.to_lowercase().contains("invalid"),
+            "{}",
+            corrupt_item.reason
+        );
+        let empty_item = info
+            .unreadable_journals
+            .iter()
+            .find(|j| j.file_name == "nametwin-rename-empty.jsonl")
+            .expect("empty journal reported");
+        assert!(
+            empty_item.reason.to_lowercase().contains("empty"),
+            "{}",
+            empty_item.reason
+        );
+        let missing_item = info
+            .unreadable_journals
+            .iter()
+            .find(|j| j.file_name == "nametwin-rename-missing-version.jsonl")
+            .expect("journal missing version reported");
+        assert!(
+            missing_item.reason.contains("version"),
+            "{}",
+            missing_item.reason
+        );
+
+        let files = [
+            good_journal.as_path(),
+            corrupt.as_path(),
+            empty.as_path(),
+            missing_version.as_path(),
+            temp.as_path(),
+        ];
+        for path in files {
+            assert!(
+                path.exists(),
+                "recovery scan must not delete {}",
+                path.display()
+            );
+        }
+
+        // Even when history pruning targets every journal, unreadable or active
+        // journals must remain untouched on disk.
+        prune_journal_history(&journal_dir, 0).unwrap();
+        for path in files {
+            assert!(
+                path.exists(),
+                "history pruning must not delete {}",
+                path.display()
+            );
+        }
     }
 }

@@ -244,9 +244,16 @@ export interface LeftoverTempFile {
   journalPath?: string | null
 }
 
+export interface UnreadableJournal {
+  path: string
+  fileName: string
+  reason: string
+}
+
 export interface RenameRecoveryInfo {
   interrupted: JournalSummary[]
   leftoverTempFiles: LeftoverTempFile[]
+  unreadableJournals: UnreadableJournal[]
   history: JournalSummary[]
 }
 

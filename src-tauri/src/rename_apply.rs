@@ -343,6 +343,34 @@ pub fn apply_plan(
     apply_plan_inner(execution, journal_path, cancel, |_| false)
 }
 
+#[cfg(test)]
+pub(crate) fn write_interrupted_journal_for_test(
+    execution: &ExecutionPlan,
+    journal_path: &Path,
+) -> Result<(), String> {
+    let identities = vec![None; execution.files.len()];
+    let mut journal = OpenOptions::new()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .open(journal_path)
+        .map_err(|error| format!("Could not create rename journal: {error}"))?;
+    write_header(
+        &mut journal,
+        &JournalHeader {
+            version: JOURNAL_VERSION,
+            execution: execution.clone(),
+            identities,
+        },
+    )?;
+    append_event(
+        &mut journal,
+        &JournalEvent::Phase {
+            phase: JournalPhase::Applying,
+        },
+    )
+}
+
 
 fn files_in_transit_after(execution: &ExecutionPlan, completed: usize) -> Vec<usize> {
     let mut current: Vec<String> = execution
