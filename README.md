@@ -58,6 +58,10 @@ Other file types, hidden and system files, and temporary Office lock files (`~$.
 
 ## Install
 
-Use the packaged files from `dist-release`:
-- `NameTwin-<version>-setup.exe` installs for the current user and needs no administrator rights.
-- `NameTwin-<version>-portable.zip` contains `NameTwin.exe`, which runs from any folder without installing.
+[Download NameTwin](https://github.com/ReyMartin19/NameTwin/releases/download/v1.1.0/NameTwin_1.1.0_x64-setup.exe)
+
+Click the download link.
+
+Run the downloaded installer.
+
+Follow the installation instructions.
