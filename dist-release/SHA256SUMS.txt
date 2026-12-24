@@ -1,2 +1,0 @@
-00f260bd6db40ea680f17e748b603080a7d02e175452e7c99f7f0f1fc609ac18  NameTwin-1.0.0-setup.exe
-746ee66a891e34164780b57d7ba385d57bc9fafed902c70e7079fee541a3fb8d  NameTwin-1.0.0-portable.zip
