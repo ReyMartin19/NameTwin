@@ -1,95 +1,63 @@
 # NameTwin
 
-A read-only Windows 11 desktop tool for finding duplicate employee service-record files, even when the names are written in a different order.
-For example, `Rey, Martin.xlsx` in one folder and `Martin Rey - Service Record (1).doc` in another are recognized as the same person.
+A Windows 11 desktop tool for keeping file names clean and consistent. It can:
+- **Find duplicates:** files that share the same name, even when the words are in a different order or the name is written differently.
+- **Check a new batch** of files against a folder you've already cleaned.
+- **Rename files in bulk** with simple rules, with a preview first and an undo.
 
-Built with Tauri 2, Vue 3 and TypeScript, with a Rust backend for fast scanning.
+Built with Tauri 2, Vue 3 and TypeScript, with a Rust backend for fast scanning and safe renaming.
 
-> NameTwin only reads file names and dates. It never opens, changes, moves, renames or deletes your files.
-
-## Why
-
-Existing duplicate finders compare exact file names or file contents, so they miss names like `rey, martin` and `martin rey`.
-NameTwin normalizes each name (word order, punctuation, noise words, capitalization, accents) and groups files that belong to the same person.
-Comparing the contents of the duplicates, and deciding which record to keep, is left to you.
+> **Duplicates** and **Batch** only read file names and dates. They never open, change, move, rename or delete your files.
+> **Rename** is the only part that changes anything, and it only changes file names. It shows a preview first, never overwrites a file, and every batch can be undone.
 
 ## Features
 
-### Find duplicates
-Scan one or more folders (including subfolders) and see every group of files that share the same person name.
-- Each group lists the files with their folder, type, modified date and size.
-- The newest file in a group is badged "Newest". If several files share the top date, they are badged "Same date" instead.
+### Duplicates
+Scan one or more folders (including subfolders) and see every group of files that share a name.
+- Each group lists its files with folder, type, modified date and size.
+- The newest file in a group is marked "Newest". If several files share the latest date, they are marked "Same date" instead.
 
-### Check new batch
-Compare a new batch of files against an already-cleaned **main** folder.
-- **Matches in main:** batch files whose name matches files in main, with a "Newer in batch" badge when a batch file is strictly newer than every main file.
+### Batch
+Compare a new batch of files against a **main** folder.
+- **Matches in main:** batch files whose name already exists in main, with a "Newer in batch" badge when a batch file is more recent.
 - **Possible matches:** near-matches found by optional fuzzy matching.
-- **Not in main:** people who are not in your main folder yet (duplicates inside the batch are grouped together).
+- **Not in main:** files that have no match in main yet.
 - The main folder is remembered between launches. A batch folder cannot be the main folder, inside it, or contain it.
 
+### Rename
+Pick folders, switch on the rules you want, check the preview, then apply. Rules run in order, and each one can be switched on or off.
+
+- **Change case:** Title Case, UPPERCASE, lowercase or Sentence case, with a list of words to keep as written.
+- **Add text:** add text at the start or end of the name.
+- **Find and replace:** replace or remove text in the name.
+- **Remove junk:** remove copy markers such as `(1)` or `- Copy` and words from your own list.
+- **Tidy:** fix extra spaces, underscores and spacing around commas.
+- **Name order:** switch between `Last, First` and `First Last`.
+- **Extension case:** optionally make extensions lowercase.
+
+Safety:
+- Every file shows its old name, new name and status before anything changes.
+- Existing files are never overwritten, and conflicts or invalid names are never applied.
+- Files that can't be renamed (for example, because they are open in another program) are reported, and the rest are still renamed.
+- Every batch is recorded, can be undone, and is recovered if the app stops in the middle.
+- Only file names change: never the contents, the folders, or where a file is.
+
 ### Shared tools
-- **Fuzzy matching** (off by default): finds near-matches such as one-letter typos and lists them separately as possible matches. It never chains one near-match through another.
+- **Fuzzy matching** (off by default): finds near-matches such as one-letter typos and shows them separately.
 - **Noise words:** an editable list of words ignored when comparing names.
-- **Search, type filter (Excel/Word), sort**, and **Export to CSV** (everything, UTF-8 with BOM so Excel opens it correctly).
-- Open file, Show in folder and Copy path on every row.
+- Search, type filter, sorting and **Export to CSV**.
+- Open file, Show in folder and Copy path on every file.
 - Light, dark and system themes.
-
-## How names are matched
-
-For every file, NameTwin builds a name key:
-1. Takes the file name without its extension, removes accents and lowercases it.
-2. Removes copy markers such as `(1)`, `- copy` and `copy of`.
-3. Replaces punctuation with spaces and splits the name into words.
-4. Drops noise words, numbers (including years), single-letter initials, version tokens such as `v2`, and suffixes (`Jr`, `Sr`, `II`, `III`, `IV`).
-5. Sorts the remaining words alphabetically.
-
-So `Rey, Martin`, `martin_rey`, `REY A. MARTIN Jr.` and `Martin Rey - Service Record (1)` all give the key `martin rey`.
-Files with the same key are grouped together, whatever folder they are in. A single-word key is marked "low confidence".
-
-Default noise words: service, record, records, sr, scan, scans, scanned, copy, final, updated, latest, new, old, file, form, employee, emp.
 
 ## Supported files
 
 Excel: `.xlsx .xls .xlsm .xlsb .xltx .xltm .csv`
 Word: `.docx .doc .docm .dotx .rtf`
 
-Other file types are ignored without a message. Office lock files (`~$...`), hidden and system files and the Recycle Bin are skipped.
+Other file types, hidden and system files, and temporary Office lock files (`~$...`) are ignored.
 
 ## Install
 
 Use the packaged files from `dist-release`:
-- `NameTwin-<version>-setup.exe` installs for the current user only and needs no administrator rights.
+- `NameTwin-<version>-setup.exe` installs for the current user and needs no administrator rights.
 - `NameTwin-<version>-portable.zip` contains `NameTwin.exe`, which runs from any folder without installing.
-
-The builds are **not code-signed**. If Windows Smart App Control is On, it can block unsigned apps with no override.
-SmartScreen may show a warning that you can bypass through "More info".
-
-## Settings
-
-Saved as `settings.json` in `%APPDATA%\com.nametwin.desktop\` (the folder list, noise words, fuzzy switch, theme and main folder).
-Uninstalling keeps your settings.
-
-## Develop
-
-Requirements: Windows 11, Node.js, the Rust toolchain with the MSVC build tools, and WebView2 (included with Windows 11).
-
-```
-npm install
-npm run tauri dev
-```
-
-Run the tests:
-
-```
-npm test
-cd src-tauri
-cargo test
-```
-
-Build the installer and the portable app:
-
-```
-npm run tauri build
-```
-
-Output: `src-tauri\target\release\bundle\nsis\`. See `BUILD.md` for the full release steps, signing hooks and known problems.
